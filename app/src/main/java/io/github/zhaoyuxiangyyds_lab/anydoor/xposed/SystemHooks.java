@@ -66,10 +66,56 @@ final class SystemHooks {
                 Class<?> c = XposedHelpers.findClassIfExists(n, cl);
                 if (c != null && !targets.contains(c)) targets.add(c);
             }
+            // MTK/HyperOS: LocationManagerServiceStub declares its own getLastLocation, and the
+            // concrete implementation lives in MIUI's LocationManagerServiceImpl (both on the
+            // bootclasspath of MT6855/HyperOS builds). The binder dispatch for getLastKnownLocation
+            // and the test-provider calls goes through the impl, not through LMS's own method, so
+            // hooking LMS alone never sees the call (measured 2026-11-28: the probe read back
+            // provider=gps instead of the hooked answer). Hook the concrete impl; the abstract
+            // stub declaration itself has no body and cannot be hooked.
+            Class<?> mtkImpl = XposedHelpers.findClassIfExists(
+                    "com.android.server.location.LocationManagerServiceImpl", cl);
+            if (mtkImpl != null && !targets.contains(mtkImpl)) targets.add(mtkImpl);
             int n = 0;
             for (Class<?> c : targets) n += HookUtil.hookAll(c, "getLastLocation", new LastLocationHook(st));
             lastHooks = n;
             HookEntry.log("getLastLocation hooks: " + n + " on " + targets.size() + " classes");
+
+            /* HyperOS/MTK: MIUI's LocationManagerServiceImpl carries the getLastLocation override
+             * that actually answers binder calls, but it loads late in SystemServer
+             * (startOtherServices), after this hook block runs — findClassIfExists misses it at
+             * this point (measured 2026-11-28). When the immediate attempt produced no impl hook,
+             * defer: watch the class loading and install the probe hook the moment the class
+             * materializes. */
+            Class<?> impl = XposedHelpers.findClassIfExists(
+                    "com.android.server.location.LocationManagerServiceImpl", cl);
+            int implHooks = impl == null ? 0 : HookUtil.hookAll(impl, "getLastLocation", new LastLocationHook(st));
+            if (impl == null || implHooks == 0) {
+                XC_MethodHook loadWatcher = new XC_MethodHook() {
+                    private boolean installed = false;
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (installed || p.args.length == 0 || !(p.args[0] instanceof String)) return;
+                        if (!"com.android.server.location.LocationManagerServiceImpl"
+                                .equals(p.args[0])) return;
+                        installed = true;
+                        try {
+                            Class<?> c = (Class<?>) p.getResult();
+                            if (c != null) {
+                                int k = HookUtil.hookAll(c, "getLastLocation", new LastLocationHook(st));
+                                HookEntry.log("AnyDoor: deferred impl getLastLocation hooks: " + k);
+                            }
+                        } catch (Throwable t) {
+                            HookEntry.log("deferred impl hook failed: " + t);
+                        }
+                    }
+                };
+                Class<?> clz = XposedHelpers.findClass("java.lang.ClassLoader", cl);
+                HookUtil.hookAll(clz, "loadClass", loadWatcher);
+                HookEntry.log("deferred impl hook armed (watching ClassLoader.loadClass)");
+            } else {
+                HookEntry.log("impl getLastLocation hooks: " + implHooks);
+            }
 
             // Android 8.1 - 11: per-receiver delivery
             Class<?> recv = XposedHelpers.findClassIfExists(lms.getName() + "$Receiver", cl);
@@ -239,6 +285,68 @@ final class SystemHooks {
         }
         installIdentityHooks(cl, st);
         HookEntry.log("system hooks installed (sdk " + android.os.Build.VERSION.SDK_INT + ")");
+        startStatusFileWriter(st);
+    }
+
+    /**
+     * HyperOS/MTK: the app-side probe cannot reach system_server through LocationManager
+     * (the client serves last-known queries from a MIUI cache without a binder call to the
+     * hooked methods — measured 2026-11-28, even for a registered, enabled test provider).
+     * Publish the same probe answer as a status file the app can read through its root grant
+     * instead: /data/system/anydoor_status.json, refreshed every 2 s so the app always sees
+     * live state.
+     */
+    private static void startStatusFileWriter(final SpoofState st) {
+        // A dedicated thread keeps the 2 s periodic file I/O off system_server's main looper.
+        final android.os.HandlerThread thread = new android.os.HandlerThread("AnyDoorStatusFile");
+        thread.start();
+        final android.os.Handler h = new android.os.Handler(thread.getLooper());
+        final Runnable write = new Runnable() {
+            @Override public void run() {
+                try {
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putLong("ts", System.currentTimeMillis());
+                    b.putInt("protocol", ConfigSnapshot.PROTOCOL);
+                    b.putString("version", io.github.zhaoyuxiangyyds_lab.anydoor.BuildInfo.VERSION);
+                    b.putLong("revision", st.revision());
+                    b.putString("error", st.error());
+                    b.putBoolean("lease", st.leaseValid());
+                    b.putBoolean("liveHook", lastHooks > 0 || deliverHooks > 0 || acceptHooks > 0);
+                    b.putLong("deliveries", deliveries.get());
+                    b.putLong("lastDelivery", lastDelivery);
+                    b.putBoolean("prefs", st.configReadable());
+                    b.putString("channel", st.channel());
+                    b.putBoolean("started", st.started());
+                    b.putBoolean("mockGrant", mockOp >= 0);
+                    b.putInt("sdk", android.os.Build.VERSION.SDK_INT);
+                    b.putString("hooks", hookSummary());
+                    b.putString("pump", Pump.status());
+                    b.putLong("injected", Pump.injected());
+                    b.putLong("lastInject", Pump.lastInject());
+                    StringBuilder sb = new StringBuilder("{");
+                    for (String k : b.keySet()) {
+                        Object v = b.get(k);
+                        sb.append('"').append(k).append("\":");
+                        if (v instanceof Number || v instanceof Boolean) sb.append(v);
+                        else sb.append('"').append(v).append('"');
+                        sb.append(',');
+                    }
+                    if (sb.charAt(sb.length() - 1) == ',') sb.setLength(sb.length() - 1);
+                    sb.append('}');
+                    java.io.File f = new java.io.File("/data/system/anydoor_status.json");
+                    java.io.File tmp = new java.io.File("/data/system/anydoor_status.json.tmp");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                        out.write(sb.toString().getBytes("UTF-8"));
+                        out.getFD().sync();
+                    }
+                    if (!tmp.renameTo(f)) throw new java.io.IOException("rename failed");
+                } catch (Throwable t) {
+                    HookEntry.log("status write failed: " + t);
+                }
+                h.postDelayed(this, 2000);
+            }
+        };
+        h.postDelayed(write, 1000);
     }
 
     /** TelephonyRegistry.Record → should its cell data be withheld (cell block on, normal non-exempt app). */
