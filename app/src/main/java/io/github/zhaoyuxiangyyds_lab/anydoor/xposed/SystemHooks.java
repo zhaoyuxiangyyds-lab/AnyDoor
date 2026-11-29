@@ -66,10 +66,56 @@ final class SystemHooks {
                 Class<?> c = XposedHelpers.findClassIfExists(n, cl);
                 if (c != null && !targets.contains(c)) targets.add(c);
             }
+            // MTK/HyperOS: LocationManagerServiceStub declares its own getLastLocation, and the
+            // concrete implementation lives in MIUI's LocationManagerServiceImpl (both on the
+            // bootclasspath of MT6855/HyperOS builds). The binder dispatch for getLastKnownLocation
+            // and the test-provider calls goes through the impl, not through LMS's own method, so
+            // hooking LMS alone never sees the call (measured 2026-11-28: the probe read back
+            // provider=gps instead of the hooked answer). Hook the concrete impl; the abstract
+            // stub declaration itself has no body and cannot be hooked.
+            Class<?> mtkImpl = XposedHelpers.findClassIfExists(
+                    "com.android.server.location.LocationManagerServiceImpl", cl);
+            if (mtkImpl != null && !targets.contains(mtkImpl)) targets.add(mtkImpl);
             int n = 0;
             for (Class<?> c : targets) n += HookUtil.hookAll(c, "getLastLocation", new LastLocationHook(st));
             lastHooks = n;
             HookEntry.log("getLastLocation hooks: " + n + " on " + targets.size() + " classes");
+
+            /* HyperOS/MTK: MIUI's LocationManagerServiceImpl carries the getLastLocation override
+             * that actually answers binder calls, but it loads late in SystemServer
+             * (startOtherServices), after this hook block runs — findClassIfExists misses it at
+             * this point (measured 2026-11-28). When the immediate attempt produced no impl hook,
+             * defer: watch the class loading and install the probe hook the moment the class
+             * materializes. */
+            Class<?> impl = XposedHelpers.findClassIfExists(
+                    "com.android.server.location.LocationManagerServiceImpl", cl);
+            int implHooks = impl == null ? 0 : HookUtil.hookAll(impl, "getLastLocation", new LastLocationHook(st));
+            if (impl == null || implHooks == 0) {
+                XC_MethodHook loadWatcher = new XC_MethodHook() {
+                    private boolean installed = false;
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam p) {
+                        if (installed || p.args.length == 0 || !(p.args[0] instanceof String)) return;
+                        if (!"com.android.server.location.LocationManagerServiceImpl"
+                                .equals(p.args[0])) return;
+                        installed = true;
+                        try {
+                            Class<?> c = (Class<?>) p.getResult();
+                            if (c != null) {
+                                int k = HookUtil.hookAll(c, "getLastLocation", new LastLocationHook(st));
+                                HookEntry.log("AnyDoor: deferred impl getLastLocation hooks: " + k);
+                            }
+                        } catch (Throwable t) {
+                            HookEntry.log("deferred impl hook failed: " + t);
+                        }
+                    }
+                };
+                Class<?> clz = XposedHelpers.findClass("java.lang.ClassLoader", cl);
+                HookUtil.hookAll(clz, "loadClass", loadWatcher);
+                HookEntry.log("deferred impl hook armed (watching ClassLoader.loadClass)");
+            } else {
+                HookEntry.log("impl getLastLocation hooks: " + implHooks);
+            }
 
             // Android 8.1 - 11: per-receiver delivery
             Class<?> recv = XposedHelpers.findClassIfExists(lms.getName() + "$Receiver", cl);
