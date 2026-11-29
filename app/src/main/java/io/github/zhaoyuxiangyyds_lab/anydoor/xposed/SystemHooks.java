@@ -285,6 +285,68 @@ final class SystemHooks {
         }
         installIdentityHooks(cl, st);
         HookEntry.log("system hooks installed (sdk " + android.os.Build.VERSION.SDK_INT + ")");
+        startStatusFileWriter(st);
+    }
+
+    /**
+     * HyperOS/MTK: the app-side probe cannot reach system_server through LocationManager
+     * (the client serves last-known queries from a MIUI cache without a binder call to the
+     * hooked methods — measured 2026-11-28, even for a registered, enabled test provider).
+     * Publish the same probe answer as a status file the app can read through its root grant
+     * instead: /data/system/anydoor_status.json, refreshed every 2 s so the app always sees
+     * live state.
+     */
+    private static void startStatusFileWriter(final SpoofState st) {
+        // A dedicated thread keeps the 2 s periodic file I/O off system_server's main looper.
+        final android.os.HandlerThread thread = new android.os.HandlerThread("AnyDoorStatusFile");
+        thread.start();
+        final android.os.Handler h = new android.os.Handler(thread.getLooper());
+        final Runnable write = new Runnable() {
+            @Override public void run() {
+                try {
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putLong("ts", System.currentTimeMillis());
+                    b.putInt("protocol", ConfigSnapshot.PROTOCOL);
+                    b.putString("version", io.github.zhaoyuxiangyyds_lab.anydoor.BuildInfo.VERSION);
+                    b.putLong("revision", st.revision());
+                    b.putString("error", st.error());
+                    b.putBoolean("lease", st.leaseValid());
+                    b.putBoolean("liveHook", lastHooks > 0 || deliverHooks > 0 || acceptHooks > 0);
+                    b.putLong("deliveries", deliveries.get());
+                    b.putLong("lastDelivery", lastDelivery);
+                    b.putBoolean("prefs", st.configReadable());
+                    b.putString("channel", st.channel());
+                    b.putBoolean("started", st.started());
+                    b.putBoolean("mockGrant", mockOp >= 0);
+                    b.putInt("sdk", android.os.Build.VERSION.SDK_INT);
+                    b.putString("hooks", hookSummary());
+                    b.putString("pump", Pump.status());
+                    b.putLong("injected", Pump.injected());
+                    b.putLong("lastInject", Pump.lastInject());
+                    StringBuilder sb = new StringBuilder("{");
+                    for (String k : b.keySet()) {
+                        Object v = b.get(k);
+                        sb.append('"').append(k).append("\":");
+                        if (v instanceof Number || v instanceof Boolean) sb.append(v);
+                        else sb.append('"').append(v).append('"');
+                        sb.append(',');
+                    }
+                    if (sb.charAt(sb.length() - 1) == ',') sb.setLength(sb.length() - 1);
+                    sb.append('}');
+                    java.io.File f = new java.io.File("/data/system/anydoor_status.json");
+                    java.io.File tmp = new java.io.File("/data/system/anydoor_status.json.tmp");
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                        out.write(sb.toString().getBytes("UTF-8"));
+                        out.getFD().sync();
+                    }
+                    if (!tmp.renameTo(f)) throw new java.io.IOException("rename failed");
+                } catch (Throwable t) {
+                    HookEntry.log("status write failed: " + t);
+                }
+                h.postDelayed(this, 2000);
+            }
+        };
+        h.postDelayed(write, 1000);
     }
 
     /** TelephonyRegistry.Record → should its cell data be withheld (cell block on, normal non-exempt app). */

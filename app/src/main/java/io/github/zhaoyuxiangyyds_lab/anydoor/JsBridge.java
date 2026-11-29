@@ -109,9 +109,16 @@ public class JsBridge {
             o.put("overlay", Settings.canDrawOverlays(act));
             long revisionAtProbeStart = Config.revision();
             Bundle probe = probeSystemHook();
+            /* HyperOS/MTK: the LocationManager probe channel is structurally dead (the client
+             * serves last-known queries from a MIUI cache without a binder call to the hooked
+             * methods — measured 2026-11-28, even for a registered, enabled test provider).
+             * The system hook publishes the same answer as a status file the app reads through
+             * its root grant instead. */
+            if (probe == null) probe = probeStatusFile();
             o.put("probeRevisionStart", revisionAtProbeStart);
             o.put("configRevision", Config.revision());
             o.put("systemHook", probe != null);
+            o.put("probeChannel", probe != null && probe.containsKey("statusFile") ? "statusFile" : "location");
             if (probe != null) {
                 o.put("sysProtocol", probe.getInt("protocol", 0));
                 o.put("sysVersion", probe.getString("version", "unknown"));
@@ -167,6 +174,37 @@ public class JsBridge {
             o.put("generatedAt", System.currentTimeMillis());
             return o.toString(2);
         } catch (Exception e) { return "诊断导出失败: " + e; }
+    }
+
+    /** Reads the system hook's published status file through the root grant. Returns the same
+     * fields the LocationManager probe would, or null when the file is absent/unreadable (which
+     * then honestly reports the system side as unreachable). */
+    private Bundle probeStatusFile() {
+        try {
+            RootShell.Result r = RootShell.run("cat /data/system/anydoor_status.json 2>/dev/null");
+            String out = r.out == null ? "" : r.out.trim();
+            if (!out.startsWith("{")) return null;
+            JSONObject s2 = new JSONObject(out);
+            /* The module refreshes the file every 2 s; anything older than a few intervals
+             * means the module is gone (killed, or an unhooked system_server) and must not
+             * report green. */
+            long ts = s2.optLong("ts", 0);
+            if (ts == 0 || System.currentTimeMillis() - ts > 10000) return null;
+            Bundle b = new Bundle();
+            for (java.util.Iterator<String> it = s2.keys(); it.hasNext();) {
+                String k = it.next();
+                Object v = s2.get(k);
+                if (v instanceof Boolean) b.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) b.putInt(k, (Integer) v);
+                else if (v instanceof Long) b.putLong(k, (Long) v);
+                else if (v instanceof Double) b.putDouble(k, (Double) v);
+                else b.putString(k, String.valueOf(v));
+            }
+            b.putBoolean("statusFile", true);
+            return b;
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     /**
