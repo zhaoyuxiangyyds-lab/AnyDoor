@@ -2,12 +2,19 @@ package io.github.zhaoyuxiangyyds_lab.anydoor;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.ValueCallback;
@@ -16,26 +23,49 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.content.Intent;
-import android.net.Uri;
-import android.util.Log;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 public class MainActivity extends Activity {
     private static final String TAG = "AnyDoor";
     private WebView web;
     private JsBridge bridge;
+    private int insetTopPx;
+    private int insetBottomPx;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        applyWindowStyle();
         beginInitialization();
     }
 
     private void beginInitialization() {
-        android.widget.TextView loading = new android.widget.TextView(this);
+        boolean night = isNight();
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackgroundColor(night ? 0xFF15161C : 0xFFF4F5F8);
+        int pad = (int) (32 * d);
+        box.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText("任意门");
+        title.setTextSize(22);
+        title.setTextColor(night ? 0xFFF1F2F6 : 0xFF1B1D23);
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+
+        TextView loading = new TextView(this);
         loading.setText("正在加载设置；升级时会迁移收藏，请在提示时授予 Root…");
-        loading.setPadding(32, 80, 32, 32);
-        setContentView(loading);
+        loading.setTextSize(13.5f);
+        loading.setTextColor(night ? 0xFF9AA0AE : 0xFF6B7280);
+        loading.setGravity(Gravity.CENTER);
+        loading.setPadding(0, (int) (10 * d), 0, 0);
+        box.addView(loading);
+
+        setContentView(box);
         new Thread(() -> {
             try {
                 LegacyPrefsMigration.migrate(this);
@@ -47,8 +77,8 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     new android.app.AlertDialog.Builder(this).setTitle("设置迁移未完成")
-                            .setMessage(e.getMessage()).setPositiveButton("重试", (d, w) -> beginInitialization())
-                            .setNegativeButton("退出", (d, w) -> finish()).setCancelable(false).show();
+                            .setMessage(e.getMessage()).setPositiveButton("重试", (d1, w) -> beginInitialization())
+                            .setNegativeButton("退出", (d1, w) -> finish()).setCancelable(false).show();
                 });
             }
         }, "anydoor-init").start();
@@ -58,6 +88,15 @@ public class MainActivity extends Activity {
         applyWindowStyle();
         web = new WebView(this);
         setContentView(web);
+        web.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                insetTopPx = insets.getSystemWindowInsetTop();
+                insetBottomPx = insets.getSystemWindowInsetBottom();
+                pushInsetsToWeb();
+                return insets;
+            }
+        });
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -67,7 +106,8 @@ public class MainActivity extends Activity {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setTextZoom(100);
-        WebView.setWebContentsDebuggingEnabled(true);
+        boolean debuggable = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        WebView.setWebContentsDebuggingEnabled(debuggable);
         web.setBackgroundColor(isNight() ? 0xFF15161C : 0xFFF4F5F8);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         bridge = new JsBridge(this, web);
@@ -82,6 +122,11 @@ public class MainActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                pushInsetsToWeb();
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 Uri u = r.getUrl();
                 if ("file".equals(u.getScheme())) return false;
@@ -93,17 +138,36 @@ public class MainActivity extends Activity {
             }
         });
         web.loadUrl("file:///android_asset/web/index.html");
+        web.requestApplyInsets();
         requestPerms();
+    }
+
+    private void pushInsetsToWeb() {
+        if (web == null) return;
+        float d = Math.max(1f, getResources().getDisplayMetrics().density);
+        float topDp = insetTopPx / d;
+        float botDp = insetBottomPx / d;
+        String js = String.format(java.util.Locale.US,
+                "document.documentElement.style.setProperty('--sat','%.1fpx');"
+                        + "document.documentElement.style.setProperty('--sab','%.1fpx');",
+                topDp, botDp);
+        web.post(() -> {
+            if (web != null) web.evaluateJavascript(js, null);
+        });
     }
 
     private void applyWindowStyle() {
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
         boolean night = isNight();
-        w.setStatusBarColor(night ? 0xFF15161C : 0xFFF4F5F8);
-        w.setNavigationBarColor(night ? 0xFF15161C : 0xFFF4F5F8);
+        // Edge-to-edge translucent status bar so the map bleeds cleanly to the top edge.
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(night ? 0xFF1F2129 : 0xFFFFFFFF);
         View d = w.getDecorView();
-        int f = d.getSystemUiVisibility();
+        int f = d.getSystemUiVisibility()
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         if (!night) {
             f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (Build.VERSION.SDK_INT >= 26) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
@@ -127,16 +191,36 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 applyWindowStyle();
-                web.setBackgroundColor(isNight() ? 0xFF15161C : 0xFFF4F5F8);
+                if (web != null) web.setBackgroundColor(isNight() ? 0xFF15161C : 0xFFF4F5F8);
             }
         });
     }
 
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyWindowStyle();
+        if (web != null) {
+            boolean night = isNight();
+            web.setBackgroundColor(night ? 0xFF15161C : 0xFFF4F5F8);
+            web.evaluateJavascript("window.onNativeThemeChange && window.onNativeThemeChange(" + night + ")", null);
+            web.requestApplyInsets();
+        }
+    }
+
     private void requestPerms() {
         if (Build.VERSION.SDK_INT < 23) return;
+        java.util.List<String> need = new java.util.ArrayList<>();
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+            need.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            need.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+            need.add("android.permission.POST_NOTIFICATIONS");
+        }
+        if (!need.isEmpty()) {
+            requestPermissions(need.toArray(new String[0]), 1);
         }
     }
 
@@ -164,7 +248,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (bridge != null) bridge.destroy();
-        if (web != null) web.destroy();
+        if (web != null) {
+            web.destroy();
+            web = null;
+        }
         super.onDestroy();
     }
 }

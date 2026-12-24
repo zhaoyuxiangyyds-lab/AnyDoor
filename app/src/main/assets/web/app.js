@@ -7,7 +7,10 @@ window.__cb = (id, data) => { const f = cbs[id]; if (f) { delete cbs[id]; f(data
 function call(method, ...args) {
   return new Promise((resolve) => {
     const id = cbSeq++;
-    const timeoutMs = method === 'locate' ? 12000 : method === 'planRoute' ? 120000 : 30000;
+    const timeoutMs = method === 'locate' ? 12000
+      : method === 'planRoute' ? 120000
+      : (method === 'checkEnvAsync' || method === 'rootSetupAsync' || method === 'diagnosticReportAsync') ? 45000
+      : 30000;
     const finish = (data) => { clearTimeout(timer); delete cbs[id]; resolve(data); };
     const timer = setTimeout(() => finish({ ok: false, error: method === 'locate'
       ? '定位超时，请确认定位权限和系统定位开关后重试' : '请求超时，请检查网络后重试' }), timeoutMs);
@@ -21,10 +24,32 @@ function requestRealLocation() {
   if (!locating) locating = call('locate').then(r => { locating = null; return r; });
   return locating;
 }
-const toast = (m) => { try { N.toast(m); } catch (e) {} showToast(m); };
-function showToast(m) {
-  const t = $('#toast'); t.textContent = m; t.classList.add('show');
-  clearTimeout(showToast._t); showToast._t = setTimeout(() => t.classList.remove('show'), 1900);
+const toast = (m, opts) => { showToast(m, opts); };
+function showToast(m, opts) {
+  const t = $('#toast'), txt = $('#toastText'), act = $('#toastAct');
+  if (!t) return;
+  if (txt) txt.textContent = m; else t.textContent = m;
+  if (act) {
+    if (opts && opts.undo) {
+      act.textContent = opts.actText || '撤销';
+      act.classList.remove('hidden');
+      t.classList.add('has-act');
+      act.onclick = () => {
+        t.classList.remove('show', 'has-act');
+        clearTimeout(showToast._t);
+        opts.undo();
+      };
+    } else {
+      act.classList.add('hidden');
+      t.classList.remove('has-act');
+      act.onclick = null;
+    }
+  }
+  t.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => {
+    t.classList.remove('show', 'has-act');
+  }, (opts && opts.duration) || (opts && opts.undo ? 3600 : 1900));
 }
 const vib = (ms) => { try { N.vibrate(ms || 12); } catch (e) {} };
 
@@ -38,6 +63,15 @@ async function getApp(k, def) { try { const v = await N.getApp(k); return v == n
 const setApp = (k, v) => { try { N.setApp(k, v == null ? null : String(v)); } catch (e) {} };
 async function getJSON(k, def) { try { const v = await N.getApp(k); return v ? JSON.parse(v) : def; } catch (e) { return def; } }
 const setJSON = (k, v) => setApp(k, JSON.stringify(v));
+
+async function fetchEnvAsync() {
+  if (typeof N.checkEnvAsync === 'function') {
+    const res = await call('checkEnvAsync');
+    if (res && res.ok === false && res.error && res.systemHook === undefined) throw new Error(res.error);
+    return res;
+  }
+  return JSON.parse(await N.checkEnv());
+}
 
 /* ==== GCJ-02 / BD-09 <-> WGS-84 (mirror of GeoMath) ==== */
 const G = (() => {
@@ -71,57 +105,69 @@ const G = (() => {
 /* ==== app state ==== */
 const S = {
   target: null,        // {lat,lng} WGS-84
+  curPos: null,        // {lat,lng} WGS-84 live simulated position
+  realPos: null,       // {lat,lng} WGS-84 last real GPS fix
   name: '', addr: '',
   running: false,
+  locked: false,       // anti-mistouch lock while running
+  mockError: '',
   layer: 'amap',
   crs: 'wgs84',        // input CRS for pasted coords / display
   searchSrc: 'auto',
   page: null,
+  mapMode: null,       // null | 'pick' | 'routeAdd' | 'routePreview'
   routePts: [],        // [{lat,lng,s?}] WGS-84 – manual waypoints or the planned polyline
   routeRunning: false,
   routeTab: 'plan',    // plan | manual
   routeMode: 'walking',
   routeLoop: 'none',   // none | pingpong | loop
-  plan: { start: null, end: null, vias: [], planned: null, routes: [], sel: 0 },   // start/end/vias[]: {lat,lng,name}; planned: {distance,duration,mode}; routes: Amap alternatives, sel = chosen index
+  plan: { start: null, end: null, vias: [], planned: null, routes: [], sel: 0 },
   favs: [], hist: [], routes: [],
   dpadStep: 5,
   night: false,
-  version: '1.0',
+  version: '1.4.5',
 };
 
 /* ==== Leaflet map ==== */
 let map, pinMarker, curMarker, realMarker, routeLine, routeMarkers = [];
 const LAYERS = {};
+const LAYER_ATTR = { amap: '高德地图 · Leaflet', amapSat: '高德卫星 · Leaflet', osm: 'OSM · Leaflet' };
+
 function initMap() {
-  map = L.map('map', { zoomControl: false, attributionControl: true, tap: true, doubleClickZoom: false, maxZoom: 19 }).setView([39.9087, 116.3975], 12);
-  // AutoNavi tiles are GCJ-02; convert the WGS-84 request point through a transform-aware tile layer.
-  const gcjLayer = (url, opts) => L.tileLayer(url, Object.assign({ maxZoom: 19, subdomains: '1234' }, opts));
-  LAYERS.amap = gcjLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', { attribution: '高德地图' });
+  map = L.map('map', { zoomControl: false, attributionControl: false, tap: true, doubleClickZoom: false, maxZoom: 19 }).setView([39.9087, 116.3975], 12);
+  const tile = (url, opts) => L.tileLayer(url, Object.assign({ maxZoom: 19, subdomains: '1234' }, opts));
+  LAYERS.amap = tile('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', {});
   LAYERS.amapSat = L.layerGroup([
-    gcjLayer('https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', { attribution: '高德卫星' }),
-    gcjLayer('https://webst0{s}.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}', {}),
+    tile('https://webst0{s}.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}', {}),
+    tile('https://webst0{s}.is.autonavi.com/appmaptile?style=8&x={x}&y={y}&z={z}', {}),
   ]);
-  LAYERS.osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: 'OpenStreetMap' });
-  patchGCJ();
+  LAYERS.osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 });
   setLayer(S.layer, true);
   map.on('click', (e) => {
     const w = fromMap(e.latlng.lat, e.latlng.lng);
-    if (mapPick) { const f = mapPick; mapPick = null; vib(); f(w[0], w[1]); return; }
-    pickTarget(w[0], w[1], { reverse: true, fly: false }); vib();
+    if (S.mapMode === 'pick' && mapPick) {
+      const f = mapPick;
+      exitMapMode(false);
+      vib();
+      f(w[0], w[1]);
+      return;
+    }
+    if (S.mapMode === 'routeAdd') {
+      addRoutePoint(w[0], w[1]);
+      updateMapBanner();
+      return;
+    }
+    if (S.mapMode === 'routePreview') return;
+    if (S.running && S.locked) {
+      toast('已开启防误触锁定，点左上角解锁后可移动');
+      return;
+    }
+    pickTarget(w[0], w[1], { reverse: true, fly: false, undoable: S.running });
+    vib();
   });
   map.on('movestart', () => $('#results').classList.remove('open'));
 }
-// Convert WGS-84 -> current tile CRS for AutoNavi layers by overriding the projection at tile level.
-function patchGCJ() {
-  ['amap', 'amapSat'].forEach(k => {
-    const lyr = LAYERS[k];
-    const layers = lyr.getLayers ? lyr.getLayers() : [lyr];
-    layers.forEach(t => {
-      const orig = t.getTileUrl.bind(t);
-      t.getTileUrl = function (coords) { return orig(coords); };
-    });
-  });
-}
+
 // When the active layer is AutoNavi we place markers using GCJ so they line up with tiles.
 function toMap(lat, lng) { return (S.layer === 'amap' || S.layer === 'amapSat') ? G.wgs2gcj(lat, lng) : [lat, lng]; }
 function fromMap(lat, lng) { return (S.layer === 'amap' || S.layer === 'amapSat') ? G.gcj2wgs(lat, lng) : [lat, lng]; }
@@ -132,10 +178,24 @@ function setLayer(k, initial) {
   S.layer = LAYERS[k] ? k : 'amap';
   LAYERS[S.layer].addTo(map);
   setApp('map_layer', S.layer);
+  const mapEl = $('#map');
+  if (mapEl) {
+    mapEl.classList.toggle('tile-sat', S.layer === 'amapSat');
+    mapEl.classList.toggle('tile-standard', S.layer !== 'amapSat');
+  }
+  const attr = $('#mapAttr');
+  if (attr) attr.textContent = LAYER_ATTR[S.layer] || 'Leaflet';
   $$('#layerPop .opt').forEach(o => o.classList.toggle('on', o.dataset.layer === S.layer));
-  if (!initial && S.target) { redrawMarkers(); // keep the geographic center fixed across CRS change
-    const c = map.getCenter(); const w = (prev === 'amap' || prev === 'amapSat') ? G.gcj2wgs(c.lat, c.lng) : [c.lat, c.lng];
-    const nc = toMap(w[0], w[1]); map.setView(nc, map.getZoom(), { animate: false });
+  if (!initial) {
+    // Reproject every active overlay when switching between GCJ-02 (Amap) and WGS-84 (OSM).
+    redrawMarkers();
+    if (curMarker && S.curPos && map.hasLayer(curMarker)) curMarker.setLatLng(toMap(S.curPos.lat, S.curPos.lng));
+    if (realMarker && S.realPos && map.hasLayer(realMarker)) realMarker.setLatLng(toMap(S.realPos.lat, S.realPos.lng));
+    drawRoute();
+    drawEndpoints();
+    const c = map.getCenter();
+    const w = (prev === 'amap' || prev === 'amapSat') ? G.gcj2wgs(c.lat, c.lng) : [c.lat, c.lng];
+    map.setView(toMap(w[0], w[1]), map.getZoom(), { animate: false });
   }
 }
 
@@ -144,8 +204,31 @@ function redrawMarkers() {
   if (!S.target) return;
   const p = toMap(S.target.lat, S.target.lng);
   if (!pinMarker) {
-    pinMarker = L.marker(p, { icon: L.divIcon({ className: '', html: pinHTML, iconSize: [44, 56], iconAnchor: [22, 54] }), interactive: false }).addTo(map);
-  } else pinMarker.setLatLng(p);
+    pinMarker = L.marker(p, {
+      icon: L.divIcon({ className: '', html: pinHTML, iconSize: [44, 56], iconAnchor: [22, 54] }),
+      draggable: true,
+      zIndexOffset: 500,
+    }).addTo(map);
+    pinMarker.on('dragstart', () => {
+      const elPin = pinMarker.getElement() && pinMarker.getElement().querySelector('.pin');
+      if (elPin) elPin.classList.add('dragging');
+    });
+    pinMarker.on('dragend', () => {
+      const elPin = pinMarker.getElement() && pinMarker.getElement().querySelector('.pin');
+      if (elPin) elPin.classList.remove('dragging');
+      if (S.running && S.locked) {
+        redrawMarkers();
+        toast('已开启防误触锁定，点左上角解锁后可拖动');
+        return;
+      }
+      const ll = pinMarker.getLatLng();
+      const w = fromMap(ll.lat, ll.lng);
+      pickTarget(w[0], w[1], { reverse: true, fly: false, undoable: S.running });
+      vib(10);
+    });
+  } else {
+    pinMarker.setLatLng(p);
+  }
 }
 
 function initMovingMarker() {
@@ -156,6 +239,7 @@ function initMovingMarker() {
 /* ==== target selection ==== */
 let reverseSeq = 0;
 function pickTarget(lat, lng, opts = {}) {
+  const prev = S.target ? { lat: S.target.lat, lng: S.target.lng, name: S.name, addr: S.addr } : null;
   S.target = { lat, lng };
   if (opts.name != null) { S.name = opts.name; S.addr = opts.addr || ''; }
   else if (!opts.keepName) { S.name = '地图选点'; S.addr = ''; }
@@ -164,17 +248,28 @@ function pickTarget(lat, lng, opts = {}) {
   if (opts.fly !== false) map.flyTo(p, Math.max(map.getZoom(), 16), { duration: .5 });
   updateSheet();
   N.setTarget(lat, lng);
+  if (opts.undoable && prev && !near(prev, S.target)) {
+    toast('模拟位置已更新', {
+      undo: () => {
+        pickTarget(prev.lat, prev.lng, { name: prev.name, addr: prev.addr, fly: true, reverse: false });
+        toast('已恢复原位置');
+      },
+    });
+  }
   if (opts.reverse) {
     const my = ++reverseSeq;
     S.addr = '正在解析地址…'; updateSheet();
     call('reverse', lat, lng).then(r => {
       if (my !== reverseSeq) return;
-      if (r && r.ok) { S.addr = r.address; if (!opts.name) S.name = firstLine(r.address); }
-      else S.addr = '';
+      if (r && r.ok) {
+        S.addr = r.address || '';
+        if (!opts.name) S.name = (r.name && r.name.trim()) ? r.name.trim() : firstLine(r.address);
+      } else {
+        S.addr = '';
+      }
       updateSheet();
     });
   }
-  if (S.page === 'route' && routeAddMode) addRoutePoint(lat, lng);
 }
 const firstLine = (s) => (s || '').split(/[,，]/)[0].trim() || '未知地点';
 
@@ -187,8 +282,11 @@ function displayCoords() {
   return fmt(a) + ', ' + fmt(b);
 }
 function updateSheet() {
-  $('#tName').textContent = S.name || '未选择位置';
-  $('#tAddr').textContent = S.addr || (S.target ? '点击"开始模拟"应用此位置' : '点击地图或搜索地点');
+  $('#tName').textContent = S.name || (S.target ? '已选位置' : '点击地图选择位置');
+  const fallbackSub = S.running
+    ? (S.routeRunning ? '路线模拟运行中' : '正在持续推送当前位置')
+    : (S.target ? '点击「开始模拟」应用此位置，或拖动大头针微调' : '拖动大头针微调，或在上方搜索 / 粘贴坐标');
+  $('#tAddr').textContent = S.addr || fallbackSub;
   $('#coordText').textContent = displayCoords();
   const fav = S.target && S.favs.some(f => near(f, S.target));
   $('#btnFav').classList.toggle('on', !!fav);
@@ -213,12 +311,11 @@ function parseCoord(q) {
   const m = q.match(/^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,，\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/);
   if (!m) return null;
   let x = parseFloat(m[1]), y = parseFloat(m[2]);
-  // decide which is lat: lat in [-90,90]; if first looks like lng (>90) swap
+  if (!isFinite(x) || !isFinite(y)) return null;
   let lat, lng;
-  if (Math.abs(x) <= 90 && Math.abs(y) <= 180 && !(Math.abs(x) > 90)) { lat = x; lng = y; }
-  else { lat = y; lng = x; }
-  if (Math.abs(lat) > 90) { const t = lat; lat = lng; lng = t; }
-  // apply input CRS -> WGS
+  if (Math.abs(x) <= 90 && Math.abs(y) <= 180) { lat = x; lng = y; }
+  else if (Math.abs(y) <= 90 && Math.abs(x) <= 180) { lat = y; lng = x; }
+  else return null;
   let w = [lat, lng], tag = 'WGS84';
   if (S.crs === 'gcj02') { w = G.gcj2wgs(lat, lng); tag = 'GCJ02→WGS84'; }
   else if (S.crs === 'bd09') { w = G.bd2wgs(lat, lng); tag = 'BD09→WGS84'; }
@@ -226,14 +323,13 @@ function parseCoord(q) {
 }
 async function runSearch(q) {
   const my = ++searchSeq;
-  // China network: POI search needs a (free) Amap key. If missing, guide the user instead of failing.
   if (S.searchSrc !== 'nominatim') {
     const key = await getApp('amap_key', '');
     if (!key || !key.trim()) { $('#results').classList.remove('open'); promptAmapKey(q); return; }
   }
   $('#searchBox').classList.add('loading');
-  const near = S.target || (map ? mapCenterWGS() : { lat: 0, lng: 0 });
-  const r = await call('search', q, near.lat || 0, near.lng || 0);
+  const nearPt = S.target || (map ? mapCenterWGS() : { lat: 0, lng: 0 });
+  const r = await call('search', q, nearPt.lat || 0, nearPt.lng || 0);
   $('#searchBox').classList.remove('loading');
   if (my !== searchSeq) return;
   if (!r || !r.ok || !r.items || !r.items.length) {
@@ -269,7 +365,7 @@ function promptAmapKey(retryQuery, note) {
     if (!key) { toast('请粘贴 Key'); return; }
     setApp('amap_key', key);
     closeModal();
-    toast('正在验证 Key…');
+    toast('已保存 Key');
     if (retryQuery) { $('#q').value = retryQuery; onSearchInput(); runSearch(retryQuery); }
   };
 }
@@ -284,7 +380,7 @@ function renderResults(items, emptyMsg) {
     b.onclick = () => {
       $('#results').classList.remove('open');
       $('#q').blur();
-      pickTarget(it.lat, it.lng, { name: it.name, addr: it.addr || it.address || '', reverse: it.coord });
+      pickTarget(it.lat, it.lng, { name: it.coord ? null : it.name, addr: it.addr || it.address || '', reverse: it.coord, undoable: S.running });
       addHistory({ name: it.name, addr: it.addr || it.address || '', lat: it.lat, lng: it.lng });
       collapseSheet(false);
     };
@@ -317,65 +413,118 @@ function toggleFav() {
 async function toggleSpoof() {
   if (!S.running && !S.target) { toast('请先选择一个位置'); return; }
   S.running = !S.running;
+  if (!S.running) S.locked = false;
   N.setStarted(S.running);
-  updateSheet(); updatePill();
+  updateSheet(); updatePill(); scheduleStatusPoll();
   vib(S.running ? 18 : 10);
-  if (S.running) { toast('已请求开始 · 可到环境检查确认同步'); addHistory({ name: S.name || '地图选点', addr: S.addr, lat: S.target.lat, lng: S.target.lng }); }
-  else toast('已停止');
+  if (S.running) { toast('已开始模拟 · 可在环境检查确认同步'); addHistory({ name: S.name || '地图选点', addr: S.addr, lat: S.target.lat, lng: S.target.lng }); }
+  else toast('已停止模拟');
   setTimeout(refreshStatus, 400);
 }
 function updatePill() {
   const p = $('#pill');
   p.classList.toggle('on', S.running);
+  p.classList.toggle('warn', !!S.mockError);
   $('#pillText').textContent = S.running ? (S.routeRunning ? '路线模拟中' : '模拟中') : '未开始';
+  const lk = $('#btnLock');
+  if (lk) {
+    lk.classList.toggle('hidden', !S.running);
+    lk.classList.toggle('locked', S.locked);
+    const lt = $('#lockText');
+    if (lt) lt.textContent = S.locked ? '已锁定' : '防误触';
+  }
 }
 
 /* ==== status polling ==== */
 let statusTimer;
+function scheduleStatusPoll() {
+  clearTimeout(statusTimer);
+  if (document.hidden) return;
+  const delay = S.running ? 1500 : 5000;
+  statusTimer = setTimeout(async () => {
+    await refreshStatus();
+    scheduleStatusPoll();
+  }, delay);
+}
 async function refreshStatus() {
   let st;
   try { st = JSON.parse(await N.getState()); } catch (e) { return; }
   const svc = st.service || {};
   S.running = !!st.started && !!svc.running;
+  if (!S.running) S.locked = false;
   S.routeRunning = !!svc.routeActive;
-  S.version = st.version || '1.0';
+  S.mockError = svc.mockError || '';
+  S.version = st.version || '1.4.5';
   if (svc.running && svc.curLat != null) {
+    S.curPos = { lat: svc.curLat, lng: svc.curLng };
     initMovingMarker();
     const p = toMap(svc.curLat, svc.curLng);
     curMarker.setLatLng(p); if (!map.hasLayer(curMarker)) curMarker.addTo(map);
     curMarker.getElement() && curMarker.getElement().querySelector('.cur-dot').classList.toggle('moving', svc.speed > 0.3);
-  } else if (curMarker && map.hasLayer(curMarker)) map.removeLayer(curMarker);
-  // route progress
+  } else {
+    S.curPos = null;
+    if (curMarker && map.hasLayer(curMarker)) map.removeLayer(curMarker);
+  }
   const rb = $('#routeBar');
-  if (S.routeRunning && svc.routeTotal) {
+  const showRb = !!(S.routeRunning && svc.routeTotal);
+  if (showRb) {
     rb.classList.remove('hidden');
     const pct = Math.min(100, svc.routeDone / svc.routeTotal * 100);
     $('#routeProg').style.width = pct.toFixed(1) + '%';
     $('#routeText').textContent = (svc.paused ? '路口停顿 · ' : '路线模拟 · ') + Math.round(svc.routeDone) + '/' + Math.round(svc.routeTotal) + ' m';
   } else rb.classList.add('hidden');
+  document.body.classList.toggle('route-bar-open', showRb);
   if (S.page === 'route') updateStepStatus(svc);
-  if (svc.mockError) $('#pill').classList.add('warn'); else $('#pill').classList.remove('warn');
   $('#fabJoy').classList.toggle('on', !!svc.joystick);
   updatePill(); updateSheet();
 }
 
 /* ==== bottom sheet ==== */
 let sheetCollapsed = false;
-function collapseSheet(c) { sheetCollapsed = c; $('#sheet').classList.toggle('collapsed', c); }
+function collapseSheet(c) {
+  sheetCollapsed = c;
+  $('#sheet').classList.toggle('collapsed', c);
+  document.body.classList.toggle('sheet-collapsed', c);
+}
 function initSheetDrag() {
-  const sheet = $('#sheet'), handle = $('.sheet-handle');
+  const sheet = $('#sheet'), zone = $('#sheetDragZone');
   let sy = 0, moved = 0, dragging = false;
-  const start = (y) => { sy = y; moved = 0; dragging = true; sheet.style.transition = 'none'; };
-  const move = (y) => { if (!dragging) return; moved = y - sy; if (moved < -20) moved = -20; sheet.style.transform = 'translateY(' + Math.max(0, moved) + 'px)'; };
-  const end = () => { if (!dragging) return; dragging = false; sheet.style.transition = ''; sheet.style.transform = ''; if (moved > 60) collapseSheet(true); else if (moved < -30) collapseSheet(false); };
-  handle.addEventListener('touchstart', e => start(e.touches[0].clientY), { passive: true });
-  handle.addEventListener('touchmove', e => move(e.touches[0].clientY), { passive: true });
-  handle.addEventListener('touchend', end);
-  $('.sheet-head').addEventListener('click', () => { if (sheetCollapsed) collapseSheet(false); });
+  const start = (e) => {
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    sy = e.touches[0].clientY; moved = 0; dragging = false;
+  };
+  const move = (e) => {
+    const dy = e.touches[0].clientY - sy;
+    if (!dragging) {
+      if (Math.abs(dy) < 8) return;
+      dragging = true;
+      sheet.style.transition = 'none';
+    }
+    moved = dy;
+    if (sheetCollapsed) {
+      const shift = Math.min(0, Math.max(-130, moved));
+      sheet.style.transform = 'translateY(calc(100% - 92px - var(--sab) + ' + shift + 'px))';
+    } else {
+      sheet.style.transform = 'translateY(' + Math.max(-16, moved) + 'px)';
+    }
+  };
+  const end = () => {
+    if (!dragging) return;
+    dragging = false; sheet.style.transition = ''; sheet.style.transform = '';
+    if (!sheetCollapsed && moved > 50) collapseSheet(true);
+    else if (sheetCollapsed && moved < -35) collapseSheet(false);
+  };
+  zone.addEventListener('touchstart', start, { passive: true });
+  zone.addEventListener('touchmove', move, { passive: true });
+  zone.addEventListener('touchend', end);
+  zone.addEventListener('touchcancel', end);
+  $('.sheet-head').addEventListener('click', (e) => {
+    if (e.target && e.target.closest && e.target.closest('button')) return;
+    if (sheetCollapsed) collapseSheet(false);
+  });
 }
 
 /* ==== d-pad ==== */
-let routeAddMode = false;
 function nudge(bearing) {
   if (!S.target) { toast('请先选择位置'); return; }
   const d = S.dpadStep;
@@ -386,9 +535,66 @@ function nudge(bearing) {
   vib(8);
 }
 
+/* ==== contextual map modes (route add / endpoint pick / route preview) ==== */
+let mapPick = null;
+let mapPickLabel = '';
+function enterMapMode(mode, label) {
+  S.mapMode = mode;
+  mapPickLabel = label || '';
+  $$('.page.open').forEach(p => p.classList.remove('open'));
+  S.page = null;
+  collapseSheet(true);
+  updateMapBanner();
+}
+function updateMapBanner() {
+  const b = $('#mapBanner'), txt = $('#mapBannerText'), acts = $('#mapBannerActs');
+  document.body.classList.toggle('map-mode-active', !!S.mapMode);
+  if (!b) return;
+  if (!S.mapMode) { b.classList.add('hidden'); return; }
+  b.classList.remove('hidden');
+  acts.innerHTML = '';
+  if (S.mapMode === 'routeAdd') {
+    txt.textContent = '点击地图添加路径点 · 已选 ' + S.routePts.length + ' 个';
+    const undo = el('button', 'mini', '撤销');
+    undo.onclick = () => {
+      if (!S.routePts.length) return;
+      S.routePts.pop(); drawRoute(); updateMapBanner(); vib(8);
+    };
+    const done = el('button', 'mini primary', '完成');
+    done.onclick = () => exitMapMode(true);
+    acts.append(undo, done);
+  } else if (S.mapMode === 'pick') {
+    txt.textContent = '点击地图选择' + (mapPickLabel || '位置');
+    const cancel = el('button', 'mini', '取消');
+    cancel.onclick = () => exitMapMode(true);
+    acts.append(cancel);
+  } else if (S.mapMode === 'routePreview') {
+    const routes = S.plan.routes || [];
+    const cur = routes[S.plan.sel];
+    txt.textContent = cur ? ((cur.label || '路线 ' + (S.plan.sel + 1)) + ' · ' + fmtDist(cur.distance) + '（点灰线可切换）') : '预览路线';
+    const back = el('button', 'mini primary', '返回路线页');
+    back.onclick = () => exitMapMode(true);
+    acts.append(back);
+  }
+}
+function exitMapMode(reopenRoute) {
+  const prev = S.mapMode;
+  S.mapMode = null;
+  mapPick = null;
+  document.body.classList.remove('map-mode-active');
+  $('#mapBanner').classList.add('hidden');
+  if (prev === 'routeAdd') {
+    const b = $('#routeEdit');
+    if (b) { b.classList.remove('on'); b.textContent = '在地图上添加路径点'; }
+  }
+  collapseSheet(false);
+  if (reopenRoute) openPage('route');
+}
+
 /* ==== drawer & pages ==== */
 function openDrawer(o) { $('#drawer').classList.toggle('open', o); $('#scrim').classList.toggle('hidden', !o); requestAnimationFrame(() => $('#scrim').classList.toggle('show', o)); }
 function openPage(id) {
+  if (S.mapMode) exitMapMode(false);
   S.page = id;
   const p = $('#page-' + id); if (!p) return;
   p.classList.add('open');
@@ -406,7 +612,6 @@ function closePage() {
   if (!open.length) return false;
   const top = open[open.length - 1];
   top.classList.remove('open');
-  if (top.id === 'page-route') exitRouteAddMode();
   S.page = null;
   return true;
 }
@@ -414,6 +619,9 @@ window.handleBack = () => {
   if ($('#modalScrim').classList.contains('hidden') === false) { closeModal(); return true; }
   if ($('#drawer').classList.contains('open')) { openDrawer(false); return true; }
   if ($('#results').classList.contains('open')) { $('#results').classList.remove('open'); return true; }
+  if (!$('#layerPop').classList.contains('hidden')) { $('#layerPop').classList.add('hidden'); return true; }
+  if (!$('#dpad').classList.contains('hidden')) { $('#dpad').classList.add('hidden'); $('#fabDpad').classList.remove('on'); return true; }
+  if (S.mapMode) { exitMapMode(true); return true; }
   return closePage();
 };
 
@@ -432,7 +640,7 @@ function listItem(x, i, type) {
   const it = el('div', 'item');
   const ini = (x.name || '?').trim().slice(0, 1);
   it.innerHTML = '<span class="ii">' + esc(ini) + '</span><span class="it"><div class="in">' + esc(x.name || '未命名') + '</div><div class="ia">' + esc(x.addr || (fmt(x.lat, 5) + ', ' + fmt(x.lng, 5))) + '</div></span><button class="more">⋯</button>';
-  it.querySelector('.it').onclick = () => { closePage(); pickTarget(x.lat, x.lng, { name: x.name, addr: x.addr }); collapseSheet(false); };
+  it.querySelector('.it').onclick = () => { closePage(); pickTarget(x.lat, x.lng, { name: x.name, addr: x.addr, undoable: S.running }); collapseSheet(false); };
   it.querySelector('.more').onclick = (e) => { e.stopPropagation(); itemMenu(x, i, type); };
   return it;
 }
@@ -455,9 +663,9 @@ async function renderSettings() {
   b.appendChild(sectionTitle('模拟参数'));
   const c1 = el('div', 'card');
   c1.appendChild(rangeRow('随机漂移半径', 'jitter', 0, 30, 1, +cfg.jitter || 0, 'm', '让坐标在小范围内随机抖动，更接近真实 GPS。0 为固定不动。'));
-  c1.appendChild(numRow('海拔高度', 'alt', +cfg.alt || 50, 'm'));
-  c1.appendChild(numRow('定位精度', 'acc', +cfg.acc || 8, 'm'));
-  c1.appendChild(numRow('刷新间隔', 'interval', +cfg.interval || 1000, 'ms', true));
+  c1.appendChild(numRow('海拔高度', 'alt', +cfg.alt || 50, 'm', false, -500, 10000));
+  c1.appendChild(numRow('定位精度', 'acc', +cfg.acc || 8, 'm', false, 1, 500));
+  c1.appendChild(numRow('刷新间隔', 'interval', +cfg.interval || 1000, 'ms', true, 200, 30000));
   b.appendChild(c1);
 
   b.appendChild(sectionTitle('防检测 / 生效范围'));
@@ -472,14 +680,16 @@ async function renderSettings() {
   b.appendChild(sectionTitle('豁免应用（保留真实定位）'));
   const c3 = el('div', 'card');
   const row = el('div', 'row col');
-  row.innerHTML = '<div class="rl"><input type="text" class="wide" id="exempt" placeholder="包名，逗号分隔，如 com.autonavi.minimap"><div class="desc">豁免应用照常收到真实定位。设置后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。</div></div>';
+  row.innerHTML = '<div class="rl"><input type="text" class="wide" id="exempt" placeholder="包名，逗号分隔，如 com.autonavi.minimap"><div class="toolbar"><button class="chip" id="exemptPick">从已安装应用选择</button><button class="chip" id="exemptClear">清空豁免</button></div><div class="desc">豁免应用照常收到真实定位。设置后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。</div></div>';
   c3.appendChild(row);
   const tip = el('div', 'card warn-card');
   tip.innerHTML = '<b>高德 / 微信 / 得力e+ / 分身多开类应用：不用加进作用域，也不要设为豁免。</b><ul class="tight"><li>改定位、屏蔽 WiFi/基站都在系统框架侧完成，只需勾「系统框架」「电话」「蓝牙」。</li><li>把这类应用加进作用域，可能触发它们的自我保护而<b>闪退</b>。</li><li>设成豁免＝它继续用真实定位，那就改不了它。</li></ul>';
   b.appendChild(tip);
   b.appendChild(c3);
   $('#exempt').value = cfg.exempt || '';
-  $('#exempt').onchange = () => saveConfig({ exempt: $('#exempt').value.trim() });
+  $('#exempt').onchange = () => { saveConfig({ exempt: $('#exempt').value.trim() }); toast('豁免设置已保存'); };
+  $('#exemptPick').onclick = openExemptPicker;
+  $('#exemptClear').onclick = () => { $('#exempt').value = ''; saveConfig({ exempt: '' }); toast('已清空豁免应用'); };
 
   b.appendChild(sectionTitle('坐标与地址'));
   const c4 = el('div', 'card');
@@ -490,7 +700,7 @@ async function renderSettings() {
   c4.appendChild(keyRow);
   b.appendChild(c4);
   $('#amapKey').value = await getApp('amap_key', '');
-  $('#amapKey').onchange = () => setApp('amap_key', $('#amapKey').value.trim());
+  $('#amapKey').onchange = () => { setApp('amap_key', $('#amapKey').value.trim()); toast('高德 Key 已保存'); };
 
   b.appendChild(sectionTitle('外观'));
   const c5 = el('div', 'card');
@@ -505,11 +715,51 @@ async function renderSettings() {
   c6.appendChild(tb);
   b.appendChild(c6);
 }
+async function openExemptPicker() {
+  if (typeof N.listAppsAsync !== 'function') { toast('当前环境不支持读取应用列表'); return; }
+  const m = openModal('<h3>选择豁免应用</h3><input id="apQ" placeholder="搜索应用名或包名" autocomplete="off"><div class="picker-list" id="apList"><div class="muted small">正在读取已安装应用…</div></div><div class="actions"><button id="apCancel">取消</button><button class="primary" id="apOk">保存</button></div>');
+  m.querySelector('#apCancel').onclick = closeModal;
+  const selected = new Set((cfg.exempt || '').split(',').map(s => s.trim()).filter(Boolean));
+  const r = await call('listAppsAsync');
+  const box = m.querySelector('#apList');
+  if (!r || !r.ok || !r.items) { box.innerHTML = '<div class="muted small">读取失败：' + esc(r && r.error || '未知错误') + '</div>'; return; }
+  const items = r.items;
+  const draw = (q) => {
+    const kw = (q || '').trim().toLowerCase();
+    box.innerHTML = '';
+    const filtered = kw ? items.filter(it => (it.name || '').toLowerCase().includes(kw) || (it.pkg || '').toLowerCase().includes(kw)) : items;
+    if (!filtered.length) { box.innerHTML = '<div class="muted small">没有匹配的应用</div>'; return; }
+    filtered.slice(0, 120).forEach(it => {
+      const lab = el('label', 'pick-app');
+      lab.innerHTML = '<span>' + esc(it.name) + '<small>' + esc(it.pkg) + '</small></span><input type="checkbox"' + (selected.has(it.pkg) ? ' checked' : '') + '>';
+      lab.querySelector('input').onchange = (e) => { if (e.target.checked) selected.add(it.pkg); else selected.delete(it.pkg); };
+      box.appendChild(lab);
+    });
+  };
+  draw('');
+  m.querySelector('#apQ').oninput = (e) => draw(e.target.value);
+  m.querySelector('#apOk').onclick = () => {
+    const val = [...selected].join(', ');
+    if ($('#exempt')) $('#exempt').value = val;
+    saveConfig({ exempt: val });
+    closeModal();
+    toast(selected.size ? ('已豁免 ' + selected.size + ' 个应用') : '已清空豁免应用');
+  };
+}
 function sectionTitle(t) { return el('div', 'section-title', esc(t)); }
-function numRow(label, key, val, unit, isInt) {
+function numRow(label, key, val, unit, isInt, minV, maxV) {
   const r = el('div', 'row'); r.innerHTML = '<div class="rl">' + esc(label) + '</div><input type="number" value="' + val + '"> <span class="muted" style="width:26px">' + esc(unit) + '</span>';
   const inp = r.querySelector('input');
-  inp.onchange = () => { let v = parseFloat(inp.value); if (isNaN(v)) return; if (isInt) v = Math.round(v); saveConfig({ [key]: v }); };
+  inp.onchange = () => {
+    let v = parseFloat(inp.value);
+    if (isNaN(v)) return;
+    if (minV != null) v = Math.max(minV, v);
+    if (maxV != null) v = Math.min(maxV, v);
+    if (isInt) v = Math.round(v);
+    inp.value = v;
+    saveConfig({ [key]: v });
+    toast(label + '已保存');
+  };
   return r;
 }
 function rangeRow(label, key, min, max, step, val, unit, desc) {
@@ -534,13 +784,12 @@ function segRow(label, vals, names, cur, fn) {
   r.appendChild(seg);
   return r;
 }
-function chip(t, fn, danger) { const b = el('button', 'chip' + (danger ? '' : ''), esc(t)); if (danger) b.style.color = 'var(--bad)'; b.onclick = fn; return b; }
+function chip(t, fn, danger) { const b = el('button', 'chip', esc(t)); if (danger) b.style.color = 'var(--bad)'; b.onclick = fn; return b; }
 
 async function getConfig() { try { const st = JSON.parse(await N.getState()); return st.config || {}; } catch (e) { return {}; } }
 function saveConfig(obj) { N.setConfig(JSON.stringify(obj)); Object.assign(cfg, obj); }
 
 /* ==== route page ==== */
-let mapPick = null;   // one-shot map click handler (start / end picking)
 const MODES = {
   walking:   { name: '步行', def: 5,  min: 2,  max: 8,   stride: 0.7, chips: [3, 5, 6] },
   running:   { name: '跑步', def: 10, min: 6,  max: 20,  stride: 1.1, chips: [8, 10, 12, 15] },
@@ -554,10 +803,9 @@ async function renderRoutePage() {
   $('#stepFake').checked = !!cfg.step_fake;
   $('#stride').value = cfg.stride || 0.7;
   $$('#loopSeg button').forEach(b => b.classList.toggle('on', b.dataset.loop === S.routeLoop));
-  renderEndpoints(); renderRoutePoints(); renderSavedRoutes(); updateRouteSummary();
+  renderEndpoints(); renderRoutePoints(); renderRouteAlts(); renderSavedRoutes(); updateRouteSummary();
   refreshStatus();
 }
-/** Forget the planned polyline and its alternatives (endpoints / vias / mode changed). */
 function clearPlan(keepPoints) {
   S.plan.planned = null; S.plan.routes = []; S.plan.sel = 0;
   if (!keepPoints) S.routePts = [];
@@ -585,6 +833,16 @@ function applyMode(m, keepSpeed) {
   if (S.plan.planned && S.plan.planned.mode !== m) { clearPlan(true); $('#planSummary').textContent = '交通方式已变，请重新规划。'; }
   updateRouteSummary();
 }
+function swapEndpoints() {
+  const curStart = S.plan.start || (S.target ? { lat: S.target.lat, lng: S.target.lng, name: S.name || '当前模拟位置' } : null);
+  if (!curStart && !S.plan.end) { toast('请先选择起点或终点'); return; }
+  const oldEnd = S.plan.end;
+  S.plan.start = oldEnd;
+  S.plan.end = curStart;
+  if (S.plan.vias && S.plan.vias.length > 1) S.plan.vias.reverse();
+  clearPlan(false); drawRoute(); renderEndpoints(); updateRouteSummary();
+  vib(8); toast('已互换起点与终点');
+}
 function renderEndpoints() {
   const st = S.plan.start, en = S.plan.end;
   $('#epStartText').textContent = st ? (st.name || fmt(st.lat, 5) + ', ' + fmt(st.lng, 5)) : '当前模拟位置' + (S.target ? '（' + (S.name || fmt(S.target.lat, 5) + ', ' + fmt(S.target.lng, 5)) + '）' : '');
@@ -592,7 +850,6 @@ function renderEndpoints() {
   renderVias();
   drawEndpoints();
 }
-/** 途经点 rows between start and end; removing one invalidates the plan. */
 function renderVias() {
   const box = $('#viaList'); if (!box) return;
   box.innerHTML = '';
@@ -604,7 +861,6 @@ function renderVias() {
     box.appendChild(row);
   });
 }
-/** Menu for picking a place: start, end, or a new via point. */
 function endpointMenu(which) {
   const isVia = which === 'via';
   const set = (lat, lng, name) => {
@@ -615,7 +871,10 @@ function endpointMenu(which) {
   const acts = [];
   if (which === 'start') acts.push({ t: '当前模拟位置（默认）', fn: () => { S.plan.start = null; clearPlan(false); drawRoute(); renderEndpoints(); updateRouteSummary(); } });
   else if (S.target) acts.push({ t: '当前模拟目标', fn: () => set(S.target.lat, S.target.lng, S.name) });
-  acts.push({ t: '在地图上点选', fn: () => { closePage(); toast('点击地图选择' + label); mapPick = (lat, lng) => { set(lat, lng, label + ' · 地图选点'); openPage('route'); }; } });
+  acts.push({ t: '在地图上点选', fn: () => {
+    mapPick = (lat, lng) => { set(lat, lng, label + ' · 地图选点'); openPage('route'); };
+    enterMapMode('pick', label);
+  } });
   acts.push({ t: '搜索地点', fn: () => placePicker('搜索' + label, (it) => set(it.lat, it.lng, it.name)) });
   if (S.favs.length) acts.push({ t: '从收藏选择', fn: () => listPicker('收藏夹', S.favs, (f) => set(f.lat, f.lng, f.name)) });
   if (S.hist.length) acts.push({ t: '从历史选择', fn: () => listPicker('历史记录', S.hist, (h) => set(h.lat, h.lng, h.name)) });
@@ -642,8 +901,8 @@ function placePicker(title, onPick) {
     timer = setTimeout(async () => {
       const my = ++seq;
       box.innerHTML = '<div class="muted small">搜索中…</div>';
-      const near = S.target || mapCenterWGS();
-      const r = await call('search', q, near.lat || 0, near.lng || 0);
+      const nearPt = S.target || mapCenterWGS();
+      const r = await call('search', q, nearPt.lat || 0, nearPt.lng || 0);
       if (my !== seq) return;
       box.innerHTML = '';
       if (!r || !r.ok || !r.items || !r.items.length) { box.innerHTML = '<div class="muted small">' + esc((r && r.error) || '没有找到相关地点') + '</div>'; return; }
@@ -668,12 +927,10 @@ async function planRoute() {
     else if (/USERKEY|INVALID/i.test(msg)) msg = '高德 Key 无效（需「Web服务」类型）';
     $('#planSummary').textContent = '规划失败：' + msg; toast('规划失败'); return;
   }
-  // older bridge builds return a single route; newer ones every Amap alternative
   S.plan.routes = (r.routes && r.routes.length) ? r.routes : [{ points: r.points, distance: r.distance, duration: r.duration, label: '高德推荐' }];
   selectRoute(0); fitRoute(); vib();
-  if (S.plan.routes.length > 1) toast('高德给出 ' + S.plan.routes.length + ' 条路线，可点选备选');
+  if (S.plan.routes.length > 1) toast('高德给出 ' + S.plan.routes.length + ' 条路线，可点选或预览');
 }
-/** Make alternative i the active route (polyline that will be simulated). */
 function selectRoute(i) {
   const routes = S.plan.routes || [];
   if (!routes.length) return;
@@ -682,16 +939,18 @@ function selectRoute(i) {
   S.plan.sel = i;
   S.routePts = r.points; S.plan.planned = { distance: r.distance, duration: r.duration, mode: S.routeMode };
   drawRoute(); renderRouteAlts(); updateRouteSummary();
+  if (S.mapMode === 'routePreview') updateMapBanner();
   const crossings = r.points.filter(p => p.s).length;
   $('#planSummary').textContent = MODES[S.routeMode].name + '路线' + (routes.length > 1 ? '（' + (r.label || '路线 ' + (i + 1)) + '）' : '') + ' · 全程 ' + fmtDist(r.distance) + ' · ' + r.points.length + ' 个路径点 · ' + crossings + ' 处路口 · 高德预计 ' + fmtDur(r.duration);
 }
-/** The list of alternatives under the plan button; hidden unless Amap returned more than one. */
 function renderRouteAlts() {
-  const box = $('#routeAlts'), hint = $('#routeAltsHint');
+  const box = $('#routeAlts'), hint = $('#routeAltsHint'), pBar = $('#routePreviewBar');
   if (!box) return;
   const routes = S.plan.routes || [];
   const show = routes.length > 1;
-  box.classList.toggle('hidden', !show); if (hint) hint.classList.toggle('hidden', !show);
+  box.classList.toggle('hidden', !show);
+  if (hint) hint.classList.toggle('hidden', !show);
+  if (pBar) pBar.classList.toggle('hidden', !S.plan.planned);
   box.innerHTML = '';
   if (!show) return;
   routes.forEach((r, i) => {
@@ -703,21 +962,24 @@ function renderRouteAlts() {
     box.appendChild(it);
   });
 }
-function fitRoute() { if (S.routePts.length > 1) map.fitBounds(L.latLngBounds(S.routePts.map(p => toMap(p.lat, p.lng))), { padding: [40, 40], maxZoom: 17 }); }
+function fitRoute() { if (S.routePts.length > 1) map.fitBounds(L.latLngBounds(S.routePts.map(p => toMap(p.lat, p.lng))), { padding: [48, 84], maxZoom: 17 }); }
 let epMarkers = [];
 function drawEndpoints() {
   epMarkers.forEach(m => map.removeLayer(m)); epMarkers = [];
   if (S.routeTab !== 'plan') return;
   const st = S.plan.start, en = S.plan.end;
-  const mk = (pt, cls, txt) => { const m = L.marker(toMap(pt.lat, pt.lng), { icon: L.divIcon({ className: '', html: '<div class="wp ' + cls + '">' + txt + '</div>', iconSize: [22, 22], iconAnchor: [11, 11] }), interactive: false }).addTo(map); epMarkers.push(m); };
+  const mk = (pt, cls, txt) => { const m = L.marker(toMap(pt.lat, pt.lng), { icon: L.divIcon({ className: '', html: '<div class="wp ' + cls + '">' + txt + '</div>', iconSize: [24, 24], iconAnchor: [12, 12] }), interactive: false }).addTo(map); epMarkers.push(m); };
   if (st) mk(st, 'start', '起');
   (S.plan.vias || []).forEach((v, i) => mk(v, 'via', String(i + 1)));
   if (en) mk(en, 'end', '终');
 }
-function enterRouteAddMode() { routeAddMode = true; $('#routeEdit').classList.add('on'); $('#routeEdit').textContent = '点击地图添加（完成）'; closePage(); toast('点击地图添加路径点，完成后回到本页'); collapseSheet(true); }
-function exitRouteAddMode() { routeAddMode = false; const b = $('#routeEdit'); if (b) { b.classList.remove('on'); b.textContent = '在地图上添加路径点'; } clearRouteMarkers(); }
-function addRoutePoint(lat, lng) { S.routePts.push({ lat, lng }); drawRoute(); toast('已添加第 ' + S.routePts.length + ' 个点'); vib(); }
-let altLines = [];   // grey polylines of the alternatives that are not selected (tap to select)
+function enterRouteAddMode() {
+  $('#routeEdit').classList.add('on');
+  $('#routeEdit').textContent = '添加中…';
+  enterMapMode('routeAdd');
+}
+function addRoutePoint(lat, lng) { S.routePts.push({ lat, lng }); drawRoute(); vib(8); }
+let altLines = [];
 function drawRoute() {
   clearRouteMarkers();
   if (routeLine) { map.removeLayer(routeLine); routeLine = null; }
@@ -727,14 +989,14 @@ function drawRoute() {
   if (planned && S.plan.routes && S.plan.routes.length > 1) {
     S.plan.routes.forEach((r, i) => {
       if (i === S.plan.sel) return;
-      const l = L.polyline(r.points.map(p => toMap(p.lat, p.lng)), { color: '#9CA3AF', weight: 6, opacity: .6 }).addTo(map);
+      const l = L.polyline(r.points.map(p => toMap(p.lat, p.lng)), { color: '#9CA3AF', weight: 6, opacity: .65 }).addTo(map);
       l.on('click', (e) => { L.DomEvent.stop(e); selectRoute(i); vib(8); });
       altLines.push(l);
     });
   }
   const pts = S.routePts.map(p => toMap(p.lat, p.lng));
-  routeLine = L.polyline(pts, { color: '#3B82F6', weight: planned ? 5 : 4, opacity: .85, dashArray: planned ? null : '2 8' }).addTo(map);
-  if (!planned) pts.forEach((p, i) => { const m = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="wp">' + (i + 1) + '</div>', iconSize: [22, 22], iconAnchor: [11, 11] }) }).addTo(map); routeMarkers.push(m); });
+  routeLine = L.polyline(pts, { color: '#3B82F6', weight: planned ? 5 : 4, opacity: .88, dashArray: planned ? null : '2 8' }).addTo(map);
+  if (!planned) pts.forEach((p, i) => { const m = L.marker(p, { icon: L.divIcon({ className: '', html: '<div class="wp">' + (i + 1) + '</div>', iconSize: [24, 24], iconAnchor: [12, 12] }) }).addTo(map); routeMarkers.push(m); });
 }
 function clearRouteMarkers() { routeMarkers.forEach(m => map.removeLayer(m)); routeMarkers = []; }
 function renderRoutePoints() {
@@ -770,7 +1032,7 @@ function startRouteSim() {
   N.startRoute(JSON.stringify({ points: S.routePts, speed: spd, loop: S.routeLoop, mode: S.routeMode,
     var: (parseFloat($('#routeVar').value) || 0) / 100, pause: $('#routePause').checked, stride: currentStride() }));
   S.running = true; S.routeRunning = true;
-  closePage(); collapseSheet(false); updatePill(); updateSheet();
+  closePage(); collapseSheet(false); updatePill(); updateSheet(); scheduleStatusPoll();
   toast('路线模拟开始 · ' + MODES[S.routeMode].name); vib(18);
   setTimeout(refreshStatus, 400);
 }
@@ -783,7 +1045,8 @@ function stepBurst() {
   const n = parseInt($('#burstN').value, 10), rate = parseInt($('#burstRate').value, 10);
   if (!n || n <= 0) { toast('请输入步数'); return; }
   saveConfig({ step_fake: true }); $('#stepFake').checked = true;
-  N.stepBurst(n, rate || 110); S.running = true; toast('开始刷步：' + n + ' 步 @ ' + (rate || 110) + ' 步/分'); vib();
+  N.stepBurst(n, rate || 110); S.running = true; scheduleStatusPoll();
+  toast('开始刷步：' + n + ' 步 @ ' + (rate || 110) + ' 步/分'); vib();
   setTimeout(refreshStatus, 400);
 }
 function renderSavedRoutes() {
@@ -795,12 +1058,12 @@ function renderSavedRoutes() {
     it.innerHTML = '<span class="ii">' + (r.planned ? '⇢' : '⤳') + '</span><span class="it"><div class="in">' + esc(r.name) + '</div><div class="ia">' + tag + r.points.length + ' 个点 · ' + r.speed + ' km/h' + (r.loop && r.loop !== 'none' && r.loop !== false ? ' · ' + (r.loop === 'pingpong' ? '往返' : '循环') : '') + '</div></span><button class="more">⋯</button>';
     it.querySelector('.it').onclick = () => {
       S.routePts = r.points.slice(); S.routeLoop = typeof r.loop === 'boolean' ? (r.loop ? 'loop' : 'none') : (r.loop || 'none');
-      S.plan.routes = []; S.plan.sel = 0; S.plan.vias = (r.vias || []).slice(); renderRouteAlts();
+      S.plan.routes = []; S.plan.sel = 0; S.plan.vias = (r.vias || []).slice();
       if (r.planned) { S.plan.start = r.start || null; S.plan.end = r.end || null; S.plan.planned = { distance: routeDistance(), duration: 0, mode: r.mode }; S.routeTab = 'plan'; }
       else { S.plan.planned = null; S.routeTab = 'manual'; }
       setRouteTab(S.routeTab); applyMode(r.mode || 'walking', true); $('#routeSpeed').value = r.speed; $('#routeSpeedText').textContent = r.speed + ' km/h';
       $$('#loopSeg button').forEach(b => b.classList.toggle('on', b.dataset.loop === S.routeLoop));
-      drawRoute(); renderEndpoints(); renderRoutePoints(); updateRouteSummary(); fitRoute(); toast('已载入路线');
+      drawRoute(); renderEndpoints(); renderRoutePoints(); renderRouteAlts(); updateRouteSummary(); fitRoute(); toast('已载入路线');
       if (r.planned) $('#planSummary').textContent = '已载入保存的' + MODES[r.mode || 'walking'].name + '路线 · ' + fmtDist(routeDistance());
     };
     it.querySelector('.more').onclick = () => sheetMenu(r.name, [{ t: '删除', danger: true, fn: () => { S.routes.splice(i, 1); setJSON('routes', S.routes); renderSavedRoutes(); } }]);
@@ -846,7 +1109,7 @@ async function renderPrivacy() {
   Object.keys(ID_LABELS).forEach(k => { const r = el('div', 'id-row'); r.innerHTML = '<span>' + ID_LABELS[k] + '</span><code>' + esc(ids[k] || '--') + '</code>'; c2.appendChild(r); });
   const tb = el('div', 'toolbar');
   tb.append(chip('重新生成身份', () => confirmModal('重新生成', '将生成一套新的随机标识。部分 App（银行、支付、游戏）可能因此判定为新设备并要求重新登录。', async () => { try { await N.regenIdentity(); } catch (e) {} toast('已生成新身份'); renderPrivacy(); }, '生成', true)),
-    chip('复制', () => { N.copy(Object.keys(ID_LABELS).map(k => ID_LABELS[k] + ': ' + (ids[k] || '')).join('\\n')); toast('已复制'); }));
+    chip('复制', () => { N.copy(Object.keys(ID_LABELS).map(k => ID_LABELS[k] + ': ' + (ids[k] || '')).join('\n')); toast('已复制'); }));
   c2.appendChild(tb);
   const note = el('div', 'desc muted small'); note.style.marginTop = '8px'; note.textContent = '标识固定不变，App 会把它当作同一台「别的手机」。系统 App（设置 / SystemUI）、豁免应用看到的仍是真实值。';
   c2.appendChild(note);
@@ -876,9 +1139,11 @@ function configDiagnosis(e) {
   return ['ok', '系统已确认当前配置（' + (e.sysChannel || 'unknown') + '），' + (e.started ? '模拟开关已同步' : '当前已停止')];
 }
 async function renderEnv() {
-  const box = $('#envList'); box.innerHTML = '<div class="empty-state">正在检查…</div>';
+  const box = $('#envList'), hero = $('#envHero');
+  if (hero) hero.classList.add('hidden');
+  box.innerHTML = '<div class="empty-state">正在检查环境…</div>';
   let e;
-  try { e = JSON.parse(await N.checkEnv()); } catch (err) { box.innerHTML = '<div class="empty-state">检查失败：' + esc(String(err)) + '</div>'; return; }
+  try { e = await fetchEnvAsync(); } catch (err) { box.innerHTML = '<div class="empty-state">检查失败：' + esc(String(err)) + '</div>'; return; }
   box.innerHTML = '';
   const rows = [
     ['Root 权限', e.root ? 'ok' : 'bad', e.root ? '已获取 su' : '未获取，请授予本应用 Root'],
@@ -895,7 +1160,6 @@ async function renderEnv() {
   const svc = e.service || {};
   if (e.started) {
     if (svc.running && svc.pumpActive) {
-      // no test provider for some/all providers: the framework hook hands fixes straight to app registrations
       const ok = /^(12\+|legacy)$/.test(e.sysPump || svc.pumpStatus || '');
       const n = e.injected || svc.pumpInjected || 0;
       const partial = svc.pumpProviders && !/gps/.test(svc.pumpProviders) ? 'GPS 测试定位源就绪；网络定位改由系统直推' : '系统直推模式（未注册测试定位源）';
@@ -907,17 +1171,25 @@ async function renderEnv() {
     }
   }
   if (e.sysProtocol === e.protocol && e.sysVersion === e.version && e.sysWifi !== undefined) {
-    // network-positioning inputs: WiFi scan / connected BSSID (system + connectivity) and cell identity (phone + registry)
     const wifiOk = e.sysWifi === 'ok', connOk = e.sysConn === 'ok' || (e.sysSdk && e.sysSdk < 30), cellOk = e.sysCellGate > 0 || (e.sysSdk && e.sysSdk < 29);
     const parts = ['WiFi 扫描 ' + (wifiOk ? '✓' : e.sysWifi || '?'), '已连接 WiFi ' + (connOk ? '✓' : e.sysConn || '?'), '基站 ' + (cellOk ? '✓' : '未挂钩')];
     rows.push(['WiFi / 基站屏蔽', wifiOk && connOk && cellOk ? 'ok' : 'warn',
       parts.join(' · ') + (wifiOk && connOk && cellOk ? '（需勾选「电话」作用域才对基站生效）' : '；未就绪项请升级模块后完整重启，并确认作用域包含系统框架与电话')]);
   }
-  // System framework can grant OP_MOCK_LOCATION for us even when the ROM keeps the stored appop
-  // errored (ColorOS/OxygenOS), so treat either signal as granted.
   rows.push(['模拟位置权限', (e.mockAllowed || e.mockGrant) ? 'ok' : 'bad',
     e.mockAllowed ? '已授予' : (e.mockGrant ? '已由系统框架放行（无需在开发者选项手动选择）' : '未授予（点下方一键配置）')]);
   rows.push(['悬浮窗权限', e.overlay ? 'ok' : 'warn', e.overlay ? '已授予（摇杆可用）' : '未授予，摇杆不可用']);
+
+  if (hero) {
+    const badCount = rows.filter(r => r[1] === 'bad').length;
+    const warnCount = rows.filter(r => r[1] === 'warn').length;
+    const hState = badCount > 0 ? 'bad' : warnCount > 0 ? 'warn' : 'ok';
+    const hTitle = hState === 'ok' ? '环境全部就绪' : hState === 'warn' ? '环境基本可用（有 ' + warnCount + ' 项提示）' : '环境未就绪（' + badCount + ' 项异常）';
+    const hSym = hState === 'ok' ? '✓' : hState === 'warn' ? '!' : '✕';
+    hero.className = 'env-hero ' + hState;
+    hero.innerHTML = '<span class="eh-badge">' + hSym + '</span><div><div class="eh-title">' + esc(hTitle) + '</div><div class="eh-sub">' + esc(diag[1]) + '</div></div>';
+  }
+
   rows.forEach(([name, state, desc]) => box.appendChild(envItem(name, state, desc)));
   const dev = el('div', 'card muted small');
   dev.textContent = `${e.device} · SDK ${e.sdk}\nApp ${e.version || '?'} / Hook ${e.sysVersion || 'unknown'}\n配置 ${e.configRevision || 0} / 系统 ${e.sysRevision || 0}`
@@ -926,7 +1198,6 @@ async function renderEnv() {
   for (const text of [friendlyMockError(e.mockError), svc.providerNote]) if (text) { const m = el('div', 'card small'); m.textContent = text; box.appendChild(m); }
   updateDrawerStatus(e);
 }
-// Turn the framework's raw SecurityException for mock location into an actionable hint.
 function friendlyMockError(msg) {
   if (!msg) return msg;
   if (/MOCK_LOCATION/i.test(msg)) return '系统拒绝模拟定位：更新到本版本后请完整重启手机，让系统框架 Hook 放行本应用；若仍失败，可在「开发者选项 → 模拟位置信息应用」里选择任意门。原始信息：' + msg;
@@ -939,7 +1210,7 @@ function envItem(name, st, desc) {
   return it;
 }
 async function updateDrawerStatus(e) {
-  if (!e) { try { e = JSON.parse(await N.checkEnv()); } catch (_) { return; } }
+  if (!e) { try { e = await fetchEnvAsync(); } catch (_) { return; } }
   const ds = $('#drawerStatus'); if (!ds) return;
   const [state, desc] = configDiagnosis(e);
   ds.className = 'drawer-status ' + state;
@@ -975,8 +1246,7 @@ function confirmModal(title, msg, onOk, okText, danger) {
   m.querySelector('#mo').onclick = () => { closeModal(); onOk(); };
 }
 function sheetMenu(title, acts) {
-  let h = '<h3>' + esc(title) + '</h3><div style="display:flex;flex-direction:column;gap:6px">';
-  h += '</div>';
+  let h = '<h3>' + esc(title) + '</h3><div style="display:flex;flex-direction:column;gap:6px"></div>';
   const m = openModal(h);
   const box = m.querySelector('div');
   acts.forEach(a => { const b = el('button', 'chip', esc(a.t)); b.style.width = '100%'; b.style.height = '44px'; if (a.danger) b.style.color = 'var(--bad)'; b.onclick = () => { closeModal(); a.fn(); }; box.appendChild(b); });
@@ -1012,15 +1282,55 @@ function applyTheme(t) {
 function bind() {
   $('#btnMenu').onclick = () => openDrawer(true);
   $('#scrim').onclick = () => openDrawer(false);
-  $$('.nav').forEach(b => b.onclick = () => openPage(b.dataset.page));
+  $('#drawerStatus').onclick = () => openPage('env');
+  $$('.nav[data-page]').forEach(b => b.onclick = () => openPage(b.dataset.page));
   $$('[data-back]').forEach(b => b.onclick = () => closePage());
   $('#q').addEventListener('input', onSearchInput);
+  $('#q').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    const q = $('#q').value.trim();
+    const c = parseCoord(q);
+    if (c) {
+      $('#results').classList.remove('open');
+      $('#q').blur();
+      pickTarget(c[0], c[1], { reverse: true, undoable: S.running });
+      collapseSheet(false);
+      return;
+    }
+    if (q.length >= 1) runSearch(q);
+  });
   $('#q').addEventListener('focus', () => { if ($('#q').value.trim().length >= 2) $('#results').classList.add('open'); });
   $('#btnClear').onclick = () => { $('#q').value = ''; $('#searchBox').classList.remove('has-text'); $('#results').classList.remove('open'); };
   $('#btnGo').onclick = toggleSpoof;
   $('#btnFav').onclick = toggleFav;
-  $('#btnCopy').onclick = () => { if (!S.target) return; N.copy($('#coordText').textContent); toast('已复制'); };
-  $('#coordBtn').onclick = () => { const arr = ['wgs84', 'gcj02', 'bd09']; S.crs = arr[(arr.indexOf(S.crs) + 1) % 3]; setApp('input_crs', S.crs); updateSheet(); };
+  $('#btnCopy').onclick = () => { if (!S.target) return; N.copy($('#coordText').textContent); toast('坐标已复制'); };
+  $('#coordBtn').onclick = () => {
+    const arr = ['wgs84', 'gcj02', 'bd09'];
+    const labels = { wgs84: 'WGS84（GPS）', gcj02: 'GCJ02（火星）', bd09: 'BD09（百度）' };
+    S.crs = arr[(arr.indexOf(S.crs) + 1) % 3];
+    setApp('input_crs', S.crs);
+    updateSheet();
+    toast('坐标系已切换为 ' + labels[S.crs]);
+  };
+  $('#pill').onclick = () => {
+    if (S.mockError) { openPage('env'); return; }
+    if (S.running && S.curPos) {
+      map.flyTo(toMap(S.curPos.lat, S.curPos.lng), Math.max(map.getZoom(), 16), { duration: .45 });
+      toast('已定位到当前模拟位置');
+    } else if (S.target) {
+      map.flyTo(toMap(S.target.lat, S.target.lng), Math.max(map.getZoom(), 16), { duration: .45 });
+    } else {
+      openPage('env');
+    }
+  };
+  $('#btnLock').onclick = () => {
+    S.locked = !S.locked;
+    updatePill();
+    vib(8);
+    toast(S.locked ? '已锁定位置，防止误触地图瞬移' : '已解锁，点图或拖动可更新位置');
+  };
   $('#btnDonate').onclick = showDonate;
   $('#drawerDonate').onclick = () => { openDrawer(false); showDonate(); };
   $('#fabLocate').onclick = locateReal;
@@ -1037,8 +1347,8 @@ function bind() {
   $('#favImport').onclick = favImport; $('#favExport').onclick = favExport;
   $('#histClear').onclick = () => confirmModal('清空历史', '确定清空所有历史记录？', () => { S.hist = []; setJSON('history', []); renderHist(); }, '清空', true);
   // route page
-  $('#routeEdit').onclick = () => { if (routeAddMode) exitRouteAddMode(); else enterRouteAddMode(); };
-  $('#routeAddCur').onclick = () => { if (S.target) { addRoutePoint(S.target.lat, S.target.lng); renderRoutePoints(); updateRouteSummary(); } else toast('请先选择目标'); };
+  $('#routeEdit').onclick = () => enterRouteAddMode();
+  $('#routeAddCur').onclick = () => { if (S.target) { addRoutePoint(S.target.lat, S.target.lng); renderRoutePoints(); updateRouteSummary(); toast('已添加第 ' + S.routePts.length + ' 个点'); } else toast('请先选择目标'); };
   $('#routeClear').onclick = () => { S.routePts = []; drawRoute(); renderRoutePoints(); updateRouteSummary(); };
   $('#routeGo').onclick = startRouteSim;
   $('#routeStop').onclick = () => { N.stopRoute(); S.routeRunning = false; toast('已停止路线'); setTimeout(refreshStatus, 300); };
@@ -1048,24 +1358,63 @@ function bind() {
   $$('#routeTabs button').forEach(b => b.onclick = () => { setRouteTab(b.dataset.tab); renderEndpoints(); renderRoutePoints(); });
   $$('#modeChips .chip').forEach(b => b.onclick = () => { applyMode(b.dataset.mode, false); vib(8); });
   $$('#loopSeg button').forEach(b => b.onclick = () => { $$('#loopSeg button').forEach(x => x.classList.remove('on')); b.classList.add('on'); S.routeLoop = b.dataset.loop; updateRouteSummary(); });
+  $('#epSwapBtn').onclick = swapEndpoints;
   $('#epStartBtn').onclick = () => endpointMenu('start');
   $('#epEndBtn').onclick = () => endpointMenu('end');
   $('#viaAddBtn').onclick = () => { if ((S.plan.vias || []).length >= 8) { toast('最多 8 个途经点'); return; } endpointMenu('via'); };
   $('#routePlanBtn').onclick = planRoute;
+  $('#routePreviewBtn').onclick = () => { enterMapMode('routePreview'); setTimeout(fitRoute, 80); };
   $('#stepFake').onchange = (e) => saveConfig({ step_fake: e.target.checked });
   $('#stride').onchange = () => { const v = parseFloat($('#stride').value); if (v > 0) saveConfig({ stride: v }); updateRouteSummary(); };
   $('#stepsSet').onclick = () => modalInput('设置当前累计步数', $('#curSteps').textContent, (v) => { const n = parseInt(v, 10); if (isNaN(n) || n < 0) return; N.setSteps(n); saveConfig({ steps: n }); $('#curSteps').textContent = n; toast('已设置'); });
   $('#burstGo').onclick = stepBurst;
   $('#burstStop').onclick = () => { N.stopSteps(); toast('已停止刷步'); setTimeout(refreshStatus, 300); };
-  // env page
-  $('#envCopy').onclick = async () => { const report = await N.diagnosticReport(); await N.copy(report); toast('诊断已复制，可发给开发者'); };
+  // env page (fully async when supported)
+  $('#envCopy').onclick = async () => {
+    toast('正在生成诊断…');
+    let report;
+    if (typeof N.diagnosticReportAsync === 'function') {
+      const r = await call('diagnosticReportAsync');
+      report = r && r.ok ? r.report : (r && r.error || '诊断导出失败');
+    } else {
+      report = await N.diagnosticReport();
+    }
+    await N.copy(report);
+    toast('诊断已复制，可发给开发者');
+  };
   $('#envRefresh').onclick = renderEnv;
-  $('#envSetup').onclick = () => { toast('正在配置…'); call2(() => N.rootSetup()).then(r => { openModal('<h3>一键配置结果</h3><p>' + esc(r) + '</p><div class="actions"><button class="primary" id="mo">好</button></div>').querySelector('#mo').onclick = closeModal; renderEnv(); }); };
+  $('#envSetup').onclick = async () => {
+    toast('正在执行 Root 配置…');
+    let text;
+    if (typeof N.rootSetupAsync === 'function') {
+      const r = await call('rootSetupAsync');
+      text = r && r.ok ? r.text : (r && r.error || '配置失败');
+    } else {
+      text = await call2(() => N.rootSetup());
+    }
+    openModal('<h3>一键配置结果</h3><p>' + esc(text) + '</p><div class="actions"><button class="primary" id="mo">好</button></div>').querySelector('#mo').onclick = closeModal;
+    renderEnv();
+  };
   $('#envReboot').onclick = () => confirmModal('重启手机', '现在重启手机以使框架作用域生效？', () => N.reboot(), '重启');
-  $('#envLog').onclick = () => { const box = $('#envLogBox'); box.classList.toggle('hidden'); if (!box.classList.contains('hidden')) box.textContent = N.frameworkLog ? N.frameworkLog() : '不可用'; };
+  $('#envLog').onclick = async () => {
+    const box = $('#envLogBox');
+    box.classList.toggle('hidden');
+    if (box.classList.contains('hidden')) return;
+    box.textContent = '正在读取框架日志…';
+    if (typeof N.frameworkLogAsync === 'function') {
+      const r = await call('frameworkLogAsync');
+      box.textContent = (r && r.ok && r.log) ? r.log : ((r && r.error) || '暂无相关日志');
+    } else {
+      box.textContent = N.frameworkLog ? N.frameworkLog() : '不可用';
+    }
+  };
   window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { getApp('theme', 'auto').then(t => { if (t === 'auto') applyTheme('auto'); }); });
+  window.onNativeThemeChange = () => { getApp('theme', 'auto').then(t => { if (t === 'auto') applyTheme('auto'); }); };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearTimeout(statusTimer);
+    else { refreshStatus(); scheduleStatusPoll(); }
+  });
 }
-// call a Native method that returns a String synchronously
 function call2(fn) { return new Promise(res => { try { res(fn()); } catch (e) { res(String(e)); } }); }
 
 let locateUiBusy = false;
@@ -1079,6 +1428,7 @@ async function locateReal() {
     toast('正在获取真实位置…');
     const r = await requestRealLocation();
     if (!r || !r.ok) { toast(r && r.error || '定位失败'); return; }
+    if (typeof S !== 'undefined') S.realPos = { lat: r.lat, lng: r.lng };
     if (!realMarker) realMarker = L.marker([0, 0], { icon: L.divIcon({ className: '', html: '<div class="real-dot"></div>', iconSize: [14, 14], iconAnchor: [7, 7] }), interactive: false });
     const p = toMap(r.lat, r.lng); realMarker.setLatLng(p); realMarker.addTo(map);
     map.flyTo(p, 16, { duration: .5 });
@@ -1101,18 +1451,27 @@ async function boot() {
   initMap();
   bind();
   initSheetDrag();
-  // restore last target
   try {
     const st = JSON.parse(await N.getState());
-    S.version = st.version || '1.0'; $('#verText').textContent = S.version;
+    S.version = st.version || '1.4.5'; $('#verText').textContent = S.version;
     const c = st.config || {};
-    if (c.lat && c.lng) { S.target = { lat: +c.lat, lng: +c.lng }; redrawMarkers(); map.setView(toMap(S.target.lat, S.target.lng), 15); }
-    if (S.hist[0]) S.name = S.hist[0].name;
+    const lat = parseFloat(c.lat), lng = parseFloat(c.lng);
+    if (isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      S.target = { lat, lng };
+      redrawMarkers();
+      map.setView(toMap(S.target.lat, S.target.lng), 15);
+      if (S.hist[0] && near(S.hist[0], S.target)) {
+        S.name = S.hist[0].name || '';
+        S.addr = S.hist[0].addr || '';
+      } else {
+        S.name = '上次位置';
+      }
+    }
   } catch (e) {}
   updateSheet();
   refreshStatus();
   updateDrawerStatus();
-  statusTimer = setInterval(refreshStatus, 1500);
-  window.onNativeResume = () => { refreshStatus(); loadLists(); };
+  scheduleStatusPoll();
+  window.onNativeResume = () => { refreshStatus(); loadLists(); scheduleStatusPoll(); };
 }
 window.addEventListener('DOMContentLoaded', boot);

@@ -16,6 +16,7 @@ public final class Config {
     private static long revision;
     private static long requested, completed;
     private static boolean worker;
+    private static int mirrorFailures;
     private static volatile String mirrorError = "尚未同步";
     private static volatile long mirrorRevision;
     private Config() {}
@@ -36,6 +37,7 @@ public final class Config {
                 .putLong(ConfigSnapshot.WALL, System.currentTimeMillis())
                 .putLong(ConfigSnapshot.ELAPSED, SystemClock.elapsedRealtime()).commit();
         if (!ok) mirrorError = "保存配置失败";
+        mirrorFailures = 0;
         mirror();
         return ok;
     }
@@ -65,6 +67,7 @@ public final class Config {
             if (!r.ok()) throw new IllegalStateException("Root 同步失败 (" + r.code + "): " + r.err);
             mirrorRevision = snapshot.optLong(ConfigSnapshot.REVISION, 0);
             mirrorError = "";
+            mirrorFailures = 0;
         } catch (Exception e) { mirrorError = e.toString(); }
         synchronized (Config.class) {
             completed = request;
@@ -72,8 +75,12 @@ public final class Config {
             if (requested > request) IO.schedule(Config::writeMirror, 100, TimeUnit.MILLISECONDS);
             else {
                 worker = false;
-                // Retry transient authorization/IO failures, but do not keep an active lease alive here.
-                if (!mirrorError.isEmpty() && android.os.Process.myUid() / 100000 == 0) IO.schedule(Config::mirror, 5000, TimeUnit.MILLISECONDS);
+                // Retry transient authorization/IO failures with bounded backoff; do not loop su forever.
+                if (!mirrorError.isEmpty() && android.os.Process.myUid() / 100000 == 0 && mirrorFailures < 3) {
+                    long delayMs = 5000L * (1L << mirrorFailures);
+                    mirrorFailures++;
+                    IO.schedule(Config::mirror, delayMs, TimeUnit.MILLISECONDS);
+                }
             }
         }
     }
@@ -81,6 +88,7 @@ public final class Config {
     public static String syncNow(Context c) {
         config(c);
         synchronized (Config.class) {
+            mirrorFailures = 0;
             mirror(); long target = requested, end = SystemClock.elapsedRealtime() + 14000;
             while (completed < target) {
                 long left = end - SystemClock.elapsedRealtime();

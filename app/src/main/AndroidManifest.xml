@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.zhaoyuxiangyyds_lab.anydoor"
-    android:versionCode="15"
-    android:versionName="1.4.4">
+    android:versionCode="16"
+    android:versionName="1.4.5">
 
     <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="28"/>
 
@@ -24,7 +24,7 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/AppTheme"
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true">
 
@@ -53,7 +53,8 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
             </intent-filter>
         </receiver>
-        <receiver android:name=".DebugReceiver" android:exported="true">
+        <receiver android:name=".DebugReceiver" android:exported="true"
+            android:permission="android.permission.DUMP">
             <intent-filter><action android:name="io.github.zhaoyuxiangyyds_lab.anydoor.PROBE"/></intent-filter>
         </receiver>
     </application>

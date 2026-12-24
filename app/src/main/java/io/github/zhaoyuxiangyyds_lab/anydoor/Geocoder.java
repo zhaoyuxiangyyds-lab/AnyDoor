@@ -116,10 +116,10 @@ public final class Geocoder {
         }
     }
 
-    /** @return JSON {ok, address, source, error} for a WGS-84 point */
+    /** @return JSON {ok, name, address, source, error} for a WGS-84 point */
     public static JSONObject reverse(double lat, double lng, String source, String amapKey, String nominatimBase) {
         JSONObject out = new JSONObject();
-        String addr = null, used = "";
+        String addr = null, name = "", used = "";
         StringBuilder errors = new StringBuilder();
         boolean tryAmap = ("auto".equals(source) || "amap".equals(source)) && amapKey != null && !amapKey.trim().isEmpty();
         boolean tryNomi = "auto".equals(source) || "nominatim".equals(source);
@@ -127,16 +127,14 @@ public final class Geocoder {
             try {
                 double[] g = GeoMath.wgs2gcj(lat, lng);
                 String url = "https://restapi.amap.com/v3/geocode/regeo?key=" + enc(amapKey.trim())
-                        + "&location=" + String.format(java.util.Locale.US, "%.6f,%.6f", g[1], g[0]) + "&extensions=base&output=JSON";
+                        + "&location=" + String.format(java.util.Locale.US, "%.6f,%.6f", g[1], g[0])
+                        + "&extensions=all&radius=200&output=JSON";
                 JSONObject o = new JSONObject(http(url, 10000));
-                if (!"1".equals(o.optString("status"))) throw new Exception(o.optString("info", "请求失败"));
-                JSONObject rg = o.optJSONObject("regeocode");
-                if (rg != null) {
-                    String a = rg.optString("formatted_address", "");
-                    if (!a.isEmpty() && !"[]".equals(a)) {
-                        addr = a;
-                        used = "amap";
-                    }
+                String[] parsed = parseAmapReverse(o);
+                if (parsed != null) {
+                    name = parsed[0];
+                    addr = parsed[1];
+                    used = "amap";
                 }
             } catch (Exception e) {
                 errors.append("高德: ").append(e.getMessage()).append("\n");
@@ -151,6 +149,8 @@ public final class Geocoder {
                 String a = o.optString("display_name", "");
                 if (!a.isEmpty()) {
                     addr = a;
+                    name = o.optString("name", "").trim();
+                    if (name.isEmpty()) name = a.split("[,，]")[0].trim();
                     used = "nominatim";
                 }
             } catch (Exception e) {
@@ -159,12 +159,56 @@ public final class Geocoder {
         }
         try {
             out.put("ok", addr != null);
+            out.put("name", name);
             out.put("address", addr == null ? "" : addr);
             out.put("source", used);
             out.put("error", errors.toString().trim());
         } catch (Exception ignored) {
         }
         return out;
+    }
+
+    /** Extract a crisp short landmark title and a clean detail address from an Amap regeo payload. */
+    static String[] parseAmapReverse(JSONObject o) throws Exception {
+        if (!"1".equals(o.optString("status"))) throw new Exception(o.optString("info", "请求失败"));
+        JSONObject rg = o.optJSONObject("regeocode");
+        if (rg == null) return null;
+        String full = rg.optString("formatted_address", "");
+        if (full.isEmpty() || "[]".equals(full)) return null;
+        String name = "";
+        JSONArray aois = rg.optJSONArray("aois");
+        if (aois != null && aois.length() > 0) {
+            name = cleanField(aois.getJSONObject(0).optString("name", ""));
+        }
+        if (name.isEmpty()) {
+            JSONArray pois = rg.optJSONArray("pois");
+            if (pois != null && pois.length() > 0) {
+                name = cleanField(pois.getJSONObject(0).optString("name", ""));
+            }
+        }
+        JSONObject ac = rg.optJSONObject("addressComponent");
+        if (name.isEmpty() && ac != null) {
+            JSONObject bld = ac.optJSONObject("building");
+            if (bld != null) name = cleanField(bld.optString("name", ""));
+            if (name.isEmpty()) {
+                JSONObject sn = ac.optJSONObject("streetNumber");
+                if (sn != null) {
+                    String st = cleanField(sn.optString("street", ""));
+                    String num = cleanField(sn.optString("number", ""));
+                    if (!st.isEmpty()) name = st + num;
+                }
+            }
+            if (name.isEmpty()) name = cleanField(ac.optString("township", ""));
+            if (name.isEmpty()) name = cleanField(ac.optString("district", ""));
+        }
+        if (name.isEmpty()) name = full;
+        return new String[]{name, full};
+    }
+
+    private static String cleanField(String s) {
+        if (s == null) return "";
+        s = s.trim();
+        return "[]".equals(s) ? "" : s;
     }
 
     // ------------------------------------------------------------------ route planning

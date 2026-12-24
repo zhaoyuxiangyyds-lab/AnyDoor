@@ -8,34 +8,48 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<div id="map"></div>
+<div id="map" class="tile-standard"></div>
 
 <!-- top bar -->
 <div class="topbar">
-  <button class="iconbtn" id="btnMenu" aria-label="菜单">
+  <button class="iconbtn glass" id="btnMenu" aria-label="菜单">
     <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
-  <div class="search" id="searchBox">
+  <div class="search glass" id="searchBox">
     <svg class="search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="搜索地点，或粘贴坐标 31.23, 121.47" autocomplete="off" enterkeyhint="search">
+    <input id="q" type="search" placeholder="搜索地点 / 粘贴坐标" autocomplete="off" enterkeyhint="search">
     <button class="clear" id="btnClear" aria-label="清除"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
 </div>
 <div class="results" id="results"></div>
 
-<!-- status pill -->
-<div class="pill" id="pill"><span class="dot"></span><span id="pillText">未开始</span></div>
+<!-- status pills -->
+<div class="pill-bar">
+  <button class="pill glass" id="pill" title="点击定位到当前模拟点或查看环境">
+    <span class="dot"></span><span id="pillText">未开始</span>
+  </button>
+  <button class="pill glass lock-pill hidden" id="btnLock" title="锁定位置防止误触地图瞬移">
+    <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <span id="lockText">防误触</span>
+  </button>
+</div>
+
+<!-- contextual map mode banner (manual route add / endpoint pick / route preview) -->
+<div class="map-banner glass hidden" id="mapBanner">
+  <span class="mb-text" id="mapBannerText">点击地图选点</span>
+  <div class="mb-actions" id="mapBannerActs"></div>
+</div>
 
 <!-- right fabs -->
 <div class="fabs">
-  <button class="fab" id="fabLayers" title="地图源"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>
-  <button class="fab" id="fabLocate" title="真实位置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
-  <button class="fab" id="fabDpad" title="方向键"><svg viewBox="0 0 24 24"><path d="M12 4l3 3H9l3-3zM12 20l-3-3h6l-3 3zM4 12l3-3v6l-3-3zM20 12l-3 3V9l3 3z"/></svg></button>
-  <button class="fab" id="fabJoy" title="悬浮摇杆"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg></button>
+  <button class="fab glass" id="fabLayers" title="地图源"><svg viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/></svg></button>
+  <button class="fab glass" id="fabLocate" title="真实位置"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="fab glass" id="fabDpad" title="方向键"><svg viewBox="0 0 24 24"><path d="M12 4l3 3H9l3-3zM12 20l-3-3h6l-3 3zM4 12l3-3v6l-3-3zM20 12l-3 3V9l3 3z"/></svg></button>
+  <button class="fab glass" id="fabJoy" title="悬浮摇杆"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/></svg></button>
 </div>
 
 <!-- layer picker -->
-<div class="popover hidden" id="layerPop">
+<div class="popover glass hidden" id="layerPop">
   <div class="popover-title">地图源</div>
   <button class="opt" data-layer="amap">高德 · 标准</button>
   <button class="opt" data-layer="amapSat">高德 · 卫星</button>
@@ -43,7 +57,7 @@
 </div>
 
 <!-- d-pad -->
-<div class="dpad hidden" id="dpad">
+<div class="dpad glass hidden" id="dpad">
   <div class="dpad-head"><span>方向微调</span><button class="mini" id="dpadClose">×</button></div>
   <div class="dpad-grid">
     <button data-d="315">↖</button><button data-d="0">↑</button><button data-d="45">↗</button>
@@ -55,18 +69,27 @@
   </div>
 </div>
 
+<!-- subtle attribution chip above sheet -->
+<div class="map-attr" id="mapAttr">高德地图 · Leaflet</div>
+
 <!-- bottom sheet -->
 <div class="sheet" id="sheet">
-  <div class="sheet-handle"></div>
-  <div class="sheet-head">
-    <div class="sheet-text">
-      <div class="sheet-title" id="tName">点击地图选择位置</div>
-      <div class="sheet-sub" id="tAddr">或在上方搜索地点 / 粘贴坐标</div>
+  <div class="sheet-drag-zone" id="sheetDragZone">
+    <div class="sheet-handle"></div>
+    <div class="sheet-head">
+      <div class="sheet-text">
+        <div class="sheet-title" id="tName">点击地图选择位置</div>
+        <div class="sheet-sub" id="tAddr">拖动大头针微调，或在上方搜索 / 粘贴坐标</div>
+      </div>
+      <button class="iconbtn ghost" id="btnFav" title="收藏"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg></button>
     </div>
-    <button class="iconbtn ghost" id="btnFav" title="收藏"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg></button>
   </div>
   <div class="coords" id="coords">
-    <button class="coord" id="coordBtn"><span class="crs" id="crsLabel">WGS84</span><span id="coordText">--</span></button>
+    <button class="coord" id="coordBtn" title="点击切换坐标系">
+      <span class="crs" id="crsLabel">WGS84</span>
+      <span class="coord-val" id="coordText">--</span>
+      <span class="crs-swap">⇄</span>
+    </button>
     <button class="iconbtn ghost small" id="btnCopy" title="复制坐标"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/></svg></button>
   </div>
   <div class="route-bar hidden" id="routeBar">
@@ -81,9 +104,9 @@
 <nav class="drawer" id="drawer">
   <div class="drawer-brand">
     <div class="logo"></div>
-    <div><div class="brand">任意门</div><div class="brand-sub">全局位置模拟 · <span id="verText">1.0</span></div></div>
+    <div><div class="brand">任意门</div><div class="brand-sub">全局位置模拟 · <span id="verText">1.4.5</span></div></div>
   </div>
-  <div class="drawer-status" id="drawerStatus">检查环境中…</div>
+  <button class="drawer-status" id="drawerStatus">检查环境中…</button>
   <button class="nav" data-page="favorites"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg>收藏夹</button>
   <button class="nav" data-page="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>历史记录</button>
   <button class="nav" data-page="route"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a4 4 0 0 0 0-8H11a4 4 0 0 1 0-8h5"/></svg>路线模拟</button>
@@ -115,7 +138,10 @@
 
     <div id="routePlan">
       <div class="card">
-        <div class="card-title">起点与终点</div>
+        <div class="card-title">
+          <span>起点与终点</span>
+          <button class="mini" id="epSwapBtn" title="互换起点与终点">⇅ 互换</button>
+        </div>
         <div class="ep"><span class="ep-dot start"></span><span class="ep-text" id="epStartText">当前模拟位置</span><button class="mini" id="epStartBtn">更改</button></div>
         <div class="ep"><span class="ep-dot end"></span><span class="ep-text" id="epEndText">未设置终点</span><button class="mini" id="epEndBtn">选择</button></div>
         <div id="viaList"></div>
@@ -125,9 +151,12 @@
           <button class="chip" data-mode="bicycling">🚲 骑行</button><button class="chip" data-mode="driving">🚗 驾车</button>
         </div>
         <button class="chip primary full" id="routePlanBtn">规划路线（沿真实道路）</button>
-        <div class="muted small" id="planSummary">起点默认为当前模拟位置，选一个终点后即可规划。</div>
+        <div class="muted small" id="planSummary" style="margin-top:8px">起点默认为当前模拟位置，选一个终点后即可规划。</div>
         <div class="list compact hidden" id="routeAlts"></div>
-        <div class="muted small hidden" id="routeAltsHint">点选一条备选路线（地图上灰色线也可直接点），或添加途经点让路线改走别的路。</div>
+        <div class="toolbar hidden" id="routePreviewBar">
+          <button class="chip full" id="routePreviewBtn" style="margin-top:4px">在地图上预览与选线</button>
+        </div>
+        <div class="muted small hidden" id="routeAltsHint">点选一条备选路线，或在地图上直接点灰色备选线；也可以添加途经点改道。</div>
       </div>
     </div>
 
@@ -190,6 +219,7 @@
 <section class="page" id="page-env">
   <header><button class="back" data-back></button><h2>环境检查</h2><button class="text" id="envRefresh">刷新</button></header>
   <div class="page-body">
+    <div class="env-hero hidden" id="envHero"></div>
     <div class="list" id="envList"></div>
     <div class="toolbar">
       <button class="chip primary" id="envSetup">一键 Root 配置</button>
@@ -215,9 +245,9 @@
       <div class="card-title">怎么用</div>
       <ol>
         <li>「环境检查」里确认框架已激活、作用域已配置，首次需重启一次。</li>
-        <li>搜索地点、粘贴坐标或直接点地图，选好位置。</li>
+        <li>搜索地点、粘贴坐标、直接点地图或拖动粉色大头针，选好位置。</li>
         <li>点「开始模拟」。任何应用看到的都是这个位置，开关随时切换，无需重启。</li>
-        <li>用方向键 / 悬浮摇杆微调，或用「路线模拟」设起点终点，按步行 / 跑步 / 骑行 / 驾车沿真实道路移动，可同步伪造步数。</li>
+        <li>用方向键 / 悬浮摇杆（支持折叠悬浮球与巡航锁定）微调，或用「路线模拟」设起点终点，按步行 / 跑步 / 骑行 / 驾车沿真实道路移动，可同步伪造步数。</li>
         <li>「隐私加固」一键屏蔽定位环境并伪造设备标识；说明里写清了做不到的部分。</li>
       </ol>
     </div>
@@ -248,7 +278,7 @@
   </div>
 </section>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast"><span id="toastText"></span><button class="toast-act hidden" id="toastAct"></button></div>
 <div class="modal-scrim hidden" id="modalScrim"><div class="modal" id="modal"></div></div>
 
 <script src="leaflet.js"></script>

@@ -42,3 +42,5 @@ node=os.environ.get('TEST_NODE') or shutil.which('node') or 'node'
 subprocess.run([node,str(ROOT/'tests/diagnostics.cjs')],check=True)
 bridge=ROOT/'tests/location-bridge.cjs'
 if bridge.exists(): subprocess.run([node,str(bridge)],check=True)
+ux=ROOT/'tests/frontend-ux.cjs'
+if ux.exists(): subprocess.run([node,str(ux)],check=True)

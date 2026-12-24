@@ -112,6 +112,33 @@ public class RouteTest {
         // input validation
         check(!Geocoder.route("walking", new JSONArray().put(new JSONObject().put("lat", 1).put("lng", 2)), "k").getBoolean("ok"), "one point rejected");
         check(Geocoder.route("walking", pts, "").getString("error").equals("NO_KEY"), "missing key reported as NO_KEY");
+
+        // reverse geocoding short title + full address parsing
+        JSONObject revAoi = new JSONObject()
+                .put("status", "1")
+                .put("regeocode", new JSONObject()
+                        .put("formatted_address", "北京市东城区东华门街道普渡寺西巷")
+                        .put("aois", new JSONArray().put(new JSONObject().put("name", "普度寺遗址"))));
+        String[] p1 = Geocoder.parseAmapReverse(revAoi);
+        check(p1 != null && "普度寺遗址".equals(p1[0]) && "北京市东城区东华门街道普渡寺西巷".equals(p1[1]), "regeo extracts AOI short title");
+
+        JSONObject revStreet = new JSONObject()
+                .put("status", "1")
+                .put("regeocode", new JSONObject()
+                        .put("formatted_address", "北京市东城区东长安街1号")
+                        .put("aois", new JSONArray())
+                        .put("pois", new JSONArray())
+                        .put("addressComponent", new JSONObject()
+                                .put("building", new JSONObject().put("name", "[]"))
+                                .put("streetNumber", new JSONObject().put("street", "东长安街").put("number", "1号"))));
+        String[] p2 = Geocoder.parseAmapReverse(revStreet);
+        check(p2 != null && "东长安街1号".equals(p2[0]), "regeo skips [] building and falls back to streetNumber");
+
+        JSONObject revEmpty = new JSONObject()
+                .put("status", "1")
+                .put("regeocode", new JSONObject().put("formatted_address", "[]"));
+        check(Geocoder.parseAmapReverse(revEmpty) == null, "empty [] formatted_address returns null");
+
         System.out.println("RouteTest: " + count + " assertions passed");
     }
 }

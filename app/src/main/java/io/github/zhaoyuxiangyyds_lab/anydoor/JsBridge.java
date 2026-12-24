@@ -56,11 +56,14 @@ public class JsBridge {
 
     private void cb(final int id, final JSONObject json) {
         if (destroyed) return;
+        final String payload = json.toString()
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029");
         web.post(new Runnable() {
             @Override
             public void run() {
                 if (destroyed) return;
-                web.evaluateJavascript("window.__cb && window.__cb(" + id + "," + json.toString() + ")", null);
+                web.evaluateJavascript("window.__cb && window.__cb(" + id + "," + payload + ")", null);
             }
         });
     }
@@ -81,7 +84,6 @@ public class JsBridge {
         try {
             SharedPreferences c = Config.config(act);
             o.put("config", Config.toJson(c));
-            o.put("app", Config.toJson(Config.app(act)));
             SpoofService s = SpoofService.instance;
             o.put("service", s != null ? s.status() : new JSONObject().put("running", false));
             o.put("started", c.getBoolean(Keys.STARTED, false));
@@ -90,6 +92,85 @@ public class JsBridge {
         } catch (Exception ignored) {
         }
         return o.toString();
+    }
+
+    /** Async env check so WebView UI never blocks on su subprocesses. */
+    @JavascriptInterface
+    public void checkEnvAsync(final int id) {
+        pool.submit(() -> {
+            try {
+                cb(id, new JSONObject(checkEnv()));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
+    }
+
+    /** Async root setup so WebView UI stays responsive while su & mirror sync run. */
+    @JavascriptInterface
+    public void rootSetupAsync(final int id) {
+        pool.submit(() -> {
+            try {
+                cb(id, new JSONObject().put("ok", true).put("text", rootSetup()));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
+    }
+
+    /** Async diagnostic report copy/export. */
+    @JavascriptInterface
+    public void diagnosticReportAsync(final int id) {
+        pool.submit(() -> {
+            try {
+                cb(id, new JSONObject().put("ok", true).put("report", diagnosticReport()));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
+    }
+
+    /** Async framework log fetch. */
+    @JavascriptInterface
+    public void frameworkLogAsync(final int id) {
+        pool.submit(() -> {
+            try {
+                cb(id, new JSONObject().put("ok", true).put("log", frameworkLog()));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
+    }
+
+    /** List installed user apps (plus updated system apps) for the exempt-app picker. */
+    @JavascriptInterface
+    public void listAppsAsync(final int id) {
+        pool.submit(() -> {
+            try {
+                android.content.pm.PackageManager pm = act.getPackageManager();
+                java.util.List<android.content.pm.ApplicationInfo> all = pm.getInstalledApplications(0);
+                java.util.List<JSONObject> items = new java.util.ArrayList<>();
+                for (android.content.pm.ApplicationInfo ai : all) {
+                    if (Keys.PKG.equals(ai.packageName)) continue;
+                    boolean sys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0;
+                    boolean updatedSys = (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
+                    if (sys && !updatedSys && pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+                    CharSequence label = pm.getApplicationLabel(ai);
+                    String name = label == null ? ai.packageName : label.toString();
+                    items.add(new JSONObject().put("pkg", ai.packageName).put("name", name).put("sys", sys));
+                }
+                java.util.Collections.sort(items, (a, b) -> {
+                    boolean sa = a.optBoolean("sys"), sb = b.optBoolean("sys");
+                    if (sa != sb) return sa ? 1 : -1;
+                    return a.optString("name").compareToIgnoreCase(b.optString("name"));
+                });
+                JSONArray arr = new JSONArray();
+                for (JSONObject it : items) arr.put(it);
+                cb(id, new JSONObject().put("ok", true).put("items", arr));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
     }
 
     @JavascriptInterface
@@ -220,7 +301,6 @@ public class JsBridge {
         SpoofService s = SpoofService.instance;
         if (s != null && SpoofService.isRunning()) {
             s.setBase(lat, lng);
-            s.refreshNotification();
         }
     }
 
@@ -262,23 +342,11 @@ public class JsBridge {
     public boolean startRoute(String json) {
         SpoofService s = SpoofService.instance;
         if (s == null) {
-            Intent i = new Intent(act, SpoofService.class).setAction(SpoofService.ACTION_START);
+            Intent i = new Intent(act, SpoofService.class)
+                    .setAction(SpoofService.ACTION_START_ROUTE)
+                    .putExtra(SpoofService.EXTRA_ROUTE_JSON, json);
             if (Build.VERSION.SDK_INT >= 26) act.startForegroundService(i);
             else act.startService(i);
-            final String j = json;
-            pool.submit(new Runnable() {
-                @Override
-                public void run() {
-                    for (int i = 0; i < 20 && SpoofService.instance == null; i++) {
-                        try {
-                            Thread.sleep(100);
-                        } catch (InterruptedException ignored) {
-                        }
-                    }
-                    SpoofService s2 = SpoofService.instance;
-                    if (s2 != null) s2.startRoute(j);
-                }
-            });
             return true;
         }
         return s.startRoute(json);
@@ -309,38 +377,19 @@ public class JsBridge {
 
     // ------------------------------------------------------------------ pedometer
 
-    private void withService(final Runnable r) {
-        SpoofService s = SpoofService.instance;
-        if (s != null) {
-            r.run();
-            return;
-        }
-        Intent i = new Intent(act, SpoofService.class).setAction(SpoofService.ACTION_START);
-        if (Build.VERSION.SDK_INT >= 26) act.startForegroundService(i);
-        else act.startService(i);
-        pool.submit(new Runnable() {
-            @Override
-            public void run() {
-                for (int n = 0; n < 20 && SpoofService.instance == null; n++) {
-                    try {
-                        Thread.sleep(100);
-                    } catch (InterruptedException ignored) {
-                    }
-                }
-                if (SpoofService.instance != null) r.run();
-            }
-        });
-    }
-
     @JavascriptInterface
     public void stepBurst(final double n, final double perMinute) {
-        withService(new Runnable() {
-            @Override
-            public void run() {
-                SpoofService s = SpoofService.instance;
-                if (s != null) s.stepBurst(n, perMinute);
-            }
-        });
+        SpoofService s = SpoofService.instance;
+        if (s != null) {
+            s.stepBurst(n, perMinute);
+            return;
+        }
+        Intent i = new Intent(act, SpoofService.class)
+                .setAction(SpoofService.ACTION_STEP_BURST)
+                .putExtra(SpoofService.EXTRA_STEPS, n)
+                .putExtra(SpoofService.EXTRA_RATE, perMinute);
+        if (Build.VERSION.SDK_INT >= 26) act.startForegroundService(i);
+        else act.startService(i);
     }
 
     @JavascriptInterface

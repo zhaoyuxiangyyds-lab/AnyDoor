@@ -4,10 +4,10 @@
 if (!window.Native) {
   const store = {
     config: { started: false, lat: '39.908722', lng: '116.397499', alt: '50', acc: '8', jitter: '3', interval: '1000', wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, exempt: '' },
-    app: { map_layer: 'amap', input_crs: 'wgs84', search_src: 'auto', theme: 'auto' },
+    app: { map_layer: 'amap', input_crs: 'wgs84', search_src: 'auto', theme: 'auto', amap_key: 'preview_demo_key_0000000000000000' },
   };
   let running = false, curLat = 39.908722, curLng = 116.397499, route = null, routeStart = 0, steps = 1234, burst = 0;
-  const cb = (id, obj) => setTimeout(() => window.__cb(id, obj), 260 + Math.random() * 300);
+  const cb = (id, obj) => setTimeout(() => window.__cb(id, obj), 180 + Math.random() * 180);
   const demo = [
     { name: '天安门广场', addr: '北京市东城区东长安街', lat: 39.905607, lng: 116.391300 },
     { name: '故宫博物院', addr: '北京市东城区景山前街4号', lat: 39.917530, lng: 116.397077 },
@@ -15,22 +15,43 @@ if (!window.Native) {
     { name: '广州塔', addr: '广东省广州市海珠区阅江西路222号', lat: 23.106520, lng: 113.324520 },
     { name: '西湖', addr: '浙江省杭州市西湖区龙井路1号', lat: 30.242700, lng: 120.150000 },
   ];
+  const envObj = () => ({
+    version: '1.4.5', protocol: 1, sysVersion: '1.4.5', sysProtocol: 1,
+    configRevision: 1, sysRevision: 1, mirrorRevision: 1, mirrorError: '',
+    liveHook: true, deliveries: running ? 12 : 0, lastDelivery: Date.now() - 1500,
+    moduleActive: true, systemHook: true, sysPrefs: true, sysChannel: 'prefs',
+    sysStarted: running, started: running, mockGrant: true,
+    sysHooks: 'last=1 deliver=0 report=1 accept=2 mock=4 wifi=ok conn=ok cellgate=2 pump=12+',
+    sysPump: '12+', injected: 0, lastInject: 0, sysWifi: 'ok', sysConn: 'ok', sysCellGate: 2, sysSdk: 34,
+    root: true, mockAllowed: true, overlay: true, vectorCli: true, moduleEnabled: true,
+    scope: 'android/0 com.android.phone/0 com.android.bluetooth/0',
+    sdk: 34, device: 'Preview Device / Android 14', mockError: '',
+    service: { running, gpsReady: running, networkReady: running },
+  });
   window.__mockNative = window.Native = {
-    getState: () => JSON.stringify({ config: store.config, app: store.app, started: running, version: '1.3.3',
+    getState: () => JSON.stringify({ config: store.config, started: running, version: '1.4.5',
       service: running ? { running: true, lat: +store.config.lat, lng: +store.config.lng, curLat, curLng, speed: route ? route.speed : 0, bearing: 0, routeActive: !!route, paused: false, steps: Math.floor(steps), burstLeft: burst, routeDone: route ? Math.min(route.total, (Date.now() - routeStart) / 1000 * route.speed) : 0, routeTotal: route ? route.total : 0, joystick: false, providers: true, mockError: '' } : { running: false } }),
-    checkEnv: () => JSON.stringify({ version: '1.4.4', protocol: 1, sysVersion: '1.4.4', sysProtocol: 1, configRevision: 1, sysRevision: 1, mirrorRevision: 1, mirrorError: '', liveHook: true, deliveries: 0, moduleActive: true, systemHook: true, sysPrefs: true, sysChannel: 'prefs', sysStarted: false, started: false, mockGrant: true, sysHooks: 'last=1 deliver=0 report=1 accept=2 mock=4 wifi=ok conn=ok cellgate=2 pump=legacy', sysPump: 'legacy', injected: 0, lastInject: 0, sysWifi: 'ok', sysConn: 'ok', sysCellGate: 2, sysSdk: 28, root: true, mockAllowed: true, overlay: false, vectorCli: true, moduleEnabled: true, scope: 'android/0 com.android.phone/0', sdk: 28, device: 'Preview Device / Android 9', mockError: '' }),
-    diagnosticReport: () => JSON.stringify({ preview: true, version: '1.3.3' }),
-    rootSetup: () => '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\nVector: ok\n✓ 已启用模块并设置作用域',
+    checkEnv: () => JSON.stringify(envObj()),
+    checkEnvAsync: (id) => cb(id, envObj()),
+    diagnosticReport: () => JSON.stringify({ preview: true, version: '1.4.5' }),
+    diagnosticReportAsync: (id) => cb(id, { ok: true, report: JSON.stringify({ preview: true, version: '1.4.5' }, null, 2) }),
+    rootSetup: () => '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已请求启用模块\n✓ 配置快照已写入',
+    rootSetupAsync: (id) => cb(id, { ok: true, text: '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已请求启用模块\n✓ 配置快照已写入' }),
+    listAppsAsync: (id) => cb(id, { ok: true, items: [
+      { pkg: 'com.autonavi.minimap', name: '高德地图', sys: false },
+      { pkg: 'com.tencent.mm', name: '微信', sys: false },
+      { pkg: 'com.alibaba.android.rimet', name: '钉钉', sys: false },
+      { pkg: 'com.baidu.BaiduMap', name: '百度地图', sys: false },
+    ] }),
     reboot: () => alert('reboot (preview)'),
     setTarget: (lat, lng) => { store.config.lat = String(lat); store.config.lng = String(lng); curLat = lat; curLng = lng; },
     setStarted: (on) => { running = on; store.config.started = on; if (!on) route = null; },
     setConfig: (j) => { try { Object.assign(store.config, JSON.parse(j)); } catch (e) {} },
-    getApp: (id, key) => { if (typeof id === 'number') return; },
+    getApp: (key) => store.app[key],
     setApp: (k, v) => { if (v == null) delete store.app[k]; else store.app[k] = v; },
     startRoute: (j) => { try { const o = JSON.parse(j); let t = 0; for (let i = 1; i < o.points.length; i++) { const a = o.points[i - 1], b = o.points[i]; t += Math.hypot((b.lat - a.lat) * 111320, (b.lng - a.lng) * 88000); } route = { points: o.points, speed: o.speed, total: t, stride: o.stride || 0 }; routeStart = Date.now(); running = true; curLat = o.points[0].lat; curLng = o.points[0].lng; return true; } catch (e) { return false; } },
     stopRoute: () => { route = null; },
     planRoute: (id, j) => {
-      // three demo alternatives through every leg (start → vias → end), like Amap's alternative_route=3
       const o = JSON.parse(j);
       const routes = [0, 1, 2].map(k => {
         const pts = [];
@@ -59,19 +80,14 @@ if (!window.Native) {
     saveDonateQr: () => alert('保存到相册需要在真机上使用（预览模式）'),
     getLogs: () => '[]',
     frameworkLog: () => '(preview) no framework log',
+    frameworkLogAsync: (id) => cb(id, { ok: true, log: '[preview] AnyDoor 1.4.5 system hooks ready' }),
   };
-  // async, id-first methods
-  const asyncGetApp = (id, key) => cb ? null : null;
-  window.Native.getApp = function (key) { return Promise.resolve(store.app[key]); };
-  // getApp is awaited via await N.getApp(k) in app.js — return value directly
-  window.Native.getApp = (key) => store.app[key];
   window.Native.search = (id, q) => {
     const items = demo.filter(d => d.name.includes(q) || d.addr.includes(q));
     cb(id, { ok: items.length > 0, source: 'preview', items: items.length ? items : demo.slice(0, 3), error: '' });
   };
-  window.Native.reverse = (id, lat, lng) => cb(id, { ok: true, address: '预览地址 ' + lat.toFixed(4) + ', ' + lng.toFixed(4), source: 'preview' });
+  window.Native.reverse = (id, lat, lng) => cb(id, { ok: true, name: '普度寺遗址', address: '北京市东城区东华门街道普渡寺西巷 (' + lat.toFixed(4) + ', ' + lng.toFixed(4) + ')', source: 'preview' });
   window.Native.locate = (id) => cb(id, { ok: true, lat: 39.9087, lng: 116.3975, acc: 20, provider: 'gps', age: 3000 });
-  // simulate movement along route
   setInterval(() => {
     if (burst > 0) { const a = Math.min(burst, 1); burst -= a; steps += a; }
     if (!route) return;

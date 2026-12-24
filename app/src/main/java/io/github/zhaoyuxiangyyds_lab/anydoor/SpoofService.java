@@ -36,11 +36,17 @@ public class SpoofService extends Service {
     public static final String ACTION_START = Keys.PKG + ".START";
     public static final String ACTION_STOP = Keys.PKG + ".STOP";
     public static final String ACTION_JOY = Keys.PKG + ".JOY";
+    public static final String ACTION_START_ROUTE = Keys.PKG + ".START_ROUTE";
+    public static final String ACTION_STEP_BURST = Keys.PKG + ".STEP_BURST";
+    public static final String EXTRA_ROUTE_JSON = "route_json";
+    public static final String EXTRA_STEPS = "steps";
+    public static final String EXTRA_RATE = "rate";
     private static final String CHANNEL = "spoof";
     private static final int NOTIF_ID = 1;
 
     static volatile SpoofService instance;
 
+    private final Object stateLock = new Object();
     private LocationManager lm;
     private Handler ui;
     private Handler bg;
@@ -132,6 +138,15 @@ public class SpoofService extends Service {
             stopSpoof();
         } else if (ACTION_JOY.equals(action)) {
             setJoystickVisible(!(joystick != null && joystick.isShown()));
+        } else if (ACTION_START_ROUTE.equals(action)) {
+            startSpoof();
+            String json = intent != null ? intent.getStringExtra(EXTRA_ROUTE_JSON) : null;
+            if (json != null) startRoute(json);
+        } else if (ACTION_STEP_BURST.equals(action)) {
+            startSpoof();
+            if (intent != null) {
+                stepBurst(intent.getDoubleExtra(EXTRA_STEPS, 0), intent.getDoubleExtra(EXTRA_RATE, 110));
+            }
         } else {
             startSpoof();
         }
@@ -218,12 +233,19 @@ public class SpoofService extends Service {
     }
 
     /** Called by the UI when the user picks a new target. */
-    public void setBase(double lat, double lng) {
-        baseLat = lat;
-        baseLng = lng;
-        routeActive = false;
+    public void setBase(final double lat, final double lng) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(() -> setBase(lat, lng));
+            return;
+        }
+        synchronized (stateLock) {
+            baseLat = lat;
+            baseLng = lng;
+            routeActive = false;
+        }
         writeConfig(true);
         pushNow();
+        refreshNotification();
     }
 
     // ------------------------------------------------------------------ ticking
@@ -453,41 +475,55 @@ public class SpoofService extends Service {
      * @param json {"points":[{"lat","lng","s"?}],"speed":m/s,"loop":"none|loop|pingpong"|bool,
      *             "var":0..1,"pause":bool,"stride":m,"mode":"walking|running|bicycling|driving"}
      */
-    public boolean startRoute(String json) {
+    public boolean startRoute(final String json) {
         try {
             JSONObject o = new JSONObject(json);
             JSONArray pts = o.getJSONArray("points");
             if (pts.length() < 2) return false;
-            double[][] r = new double[pts.length()][3];
-            routeTotal = 0;
+            final double[][] r = new double[pts.length()][3];
+            double total = 0;
             for (int i = 0; i < pts.length(); i++) {
                 JSONObject p = pts.getJSONObject(i);
                 r[i][0] = p.getDouble("lat");
                 r[i][1] = p.getDouble("lng");
                 r[i][2] = p.optInt("s", 0);
-                if (i > 0) routeTotal += GeoMath.distance(r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]);
+                if (i > 0) total += GeoMath.distance(r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]);
             }
-            route = r;
-            routeSpeed = Math.max(0.1, o.optDouble("speed", 1.4));
+            final double parsedTotal = total;
+            final double parsedSpeed = Math.max(0.1, o.optDouble("speed", 1.4));
             Object loop = o.opt("loop");
-            routeLoop = loop instanceof Boolean ? (((Boolean) loop) ? "loop" : "none") : o.optString("loop", "none");
-            routeMode = o.optString("mode", "walking");
-            routeVar = Math.max(0, Math.min(1, o.optDouble("var", 0)));
-            routePause = o.optBoolean("pause", false);
-            routeStride = Math.max(0, o.optDouble("stride", 0));
-            routeSeg = 0;
-            routeOffset = 0;
-            speedNoise = 0;
-            pauseUntil = 0;
-            baseLat = r[0][0];
-            baseLng = r[0][1];
-            bearing = GeoMath.bearing(r[0][0], r[0][1], r[1][0], r[1][1]);
-            speed = routeSpeed;
-            routeActive = true;
-            joyX = joyY = 0;
-            writeConfig(true);
-            if (!running) startSpoof();
-            else pushNow();
+            final String parsedLoop = loop instanceof Boolean ? (((Boolean) loop) ? "loop" : "none") : o.optString("loop", "none");
+            final String parsedMode = o.optString("mode", "walking");
+            final double parsedVar = Math.max(0, Math.min(1, o.optDouble("var", 0)));
+            final boolean parsedPause = o.optBoolean("pause", false);
+            final double parsedStride = Math.max(0, o.optDouble("stride", 0));
+            Runnable apply = () -> {
+                synchronized (stateLock) {
+                    route = r;
+                    routeTotal = parsedTotal;
+                    routeSpeed = parsedSpeed;
+                    routeLoop = parsedLoop;
+                    routeMode = parsedMode;
+                    routeVar = parsedVar;
+                    routePause = parsedPause;
+                    routeStride = parsedStride;
+                    routeSeg = 0;
+                    routeOffset = 0;
+                    speedNoise = 0;
+                    pauseUntil = 0;
+                    baseLat = r[0][0];
+                    baseLng = r[0][1];
+                    bearing = GeoMath.bearing(r[0][0], r[0][1], r[1][0], r[1][1]);
+                    speed = routeSpeed;
+                    routeActive = true;
+                    joyX = joyY = 0;
+                }
+                writeConfig(true);
+                if (!running) startSpoof();
+                else pushNow();
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+            else ui.post(apply);
             return true;
         } catch (Exception e) {
             Log.w(TAG, "route: " + e);
@@ -496,8 +532,14 @@ public class SpoofService extends Service {
     }
 
     public void stopRoute() {
-        routeActive = false;
-        speed = 0;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(this::stopRoute);
+            return;
+        }
+        synchronized (stateLock) {
+            routeActive = false;
+            speed = 0;
+        }
         writeConfig(true);
     }
 
@@ -582,73 +624,107 @@ public class SpoofService extends Service {
     // ------------------------------------------------------------------ pedometer
 
     /** Add {@code n} steps over time at {@code perMinute} steps/min without moving. */
-    public void stepBurst(double n, double perMinute) {
-        burstLeft = Math.max(0, n);
-        burstRate = Math.max(1, perMinute) / 60.0;
+    public void stepBurst(final double n, final double perMinute) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(() -> stepBurst(n, perMinute));
+            return;
+        }
+        synchronized (stateLock) {
+            burstLeft = Math.max(0, n);
+            burstRate = Math.max(1, perMinute) / 60.0;
+        }
         if (!running) startSpoof();
     }
 
     public void stopSteps() {
-        burstLeft = 0;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(this::stopSteps);
+            return;
+        }
+        synchronized (stateLock) {
+            burstLeft = 0;
+        }
     }
 
-    public void setSteps(double n) {
-        stepsTotal = Math.max(0, n);
+    public void setSteps(final double n) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(() -> setSteps(n));
+            return;
+        }
+        synchronized (stateLock) {
+            stepsTotal = Math.max(0, n);
+        }
         writeConfig(true);
     }
 
     public double steps() {
-        return stepsTotal;
+        synchronized (stateLock) {
+            return stepsTotal;
+        }
     }
 
     // ------------------------------------------------------------------ joystick
 
-    public void setJoystickVisible(boolean show) {
+    public void setJoystickVisible(final boolean show) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            ui.post(() -> setJoystickVisible(show));
+            return;
+        }
         if (show) {
             if (!Settings.canDrawOverlays(this)) {
-                RootShell.run("appops set " + Keys.PKG + " SYSTEM_ALERT_WINDOW allow");
-            }
-            if (!Settings.canDrawOverlays(this)) {
-                Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        android.net.Uri.parse("package:" + Keys.PKG));
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                try {
-                    startActivity(i);
-                } catch (Throwable ignored) {
-                }
+                bg.post(() -> {
+                    RootShell.run("appops set " + Keys.PKG + " SYSTEM_ALERT_WINDOW allow");
+                    ui.post(() -> {
+                        if (Settings.canDrawOverlays(SpoofService.this)) {
+                            showJoystickInternal();
+                        } else {
+                            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    android.net.Uri.parse("package:" + Keys.PKG));
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            try {
+                                startActivity(i);
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    });
+                });
                 return;
             }
-            if (joystick == null) joystick = new JoystickOverlay(this, new JoystickOverlay.Listener() {
-                @Override
-                public void onMove(float x, float y) {
-                    joyX = x;
-                    joyY = y;
-                    if (x == 0 && y == 0) {
-                        speed = 0;
-                        writeConfig(true);
-                    } else if (running) {
-                        ui.removeCallbacks(ticker);
-                        ui.post(ticker);
-                    }
-                }
-
-                @Override
-                public void onSpeedChanged(double metersPerSecond) {
-                    joySpeed = metersPerSecond;
-                    Config.app(SpoofService.this).edit().putString(Keys.JOY_SPEED, String.valueOf(metersPerSecond)).apply();
-                }
-
-                @Override
-                public void onClose() {
-                    setJoystickVisible(false);
-                }
-            });
-            joystick.show(joySpeed);
-            if (!running) startSpoof();
+            showJoystickInternal();
         } else {
             joyX = joyY = 0;
             if (joystick != null) joystick.hide();
         }
+    }
+
+    private void showJoystickInternal() {
+        if (joystick == null) joystick = new JoystickOverlay(this, new JoystickOverlay.Listener() {
+            @Override
+            public void onMove(float x, float y) {
+                joyX = x;
+                joyY = y;
+                if (x == 0 && y == 0) {
+                    speed = 0;
+                    writeConfig(true);
+                } else if (running) {
+                    ui.removeCallbacks(ticker);
+                    ui.post(ticker);
+                }
+            }
+
+            @Override
+            public void onSpeedChanged(double metersPerSecond) {
+                joySpeed = metersPerSecond;
+                Config.app(SpoofService.this).edit().putString(Keys.JOY_SPEED, String.valueOf(metersPerSecond)).apply();
+            }
+
+            @Override
+            public void onClose() {
+                setJoystickVisible(false);
+            }
+        });
+        joystick.show(joySpeed);
+        if (!running) startSpoof();
     }
 
     // ------------------------------------------------------------------ status
@@ -656,20 +732,39 @@ public class SpoofService extends Service {
     public JSONObject status() {
         JSONObject o = new JSONObject();
         try {
-            double[] p = running ? jittered() : new double[]{baseLat, baseLng};
+            double lat, lng, spd, brg, steps, burst, done = 0, total = 0;
+            boolean rAct, paused;
+            int seg;
+            boolean hasRoute;
+            synchronized (stateLock) {
+                lat = baseLat;
+                lng = baseLng;
+                spd = speed;
+                brg = bearing;
+                rAct = routeActive;
+                paused = routeActive && pauseUntil > SystemClock.elapsedRealtime();
+                steps = stepsTotal;
+                burst = burstLeft;
+                seg = routeSeg;
+                total = routeTotal;
+                double[][] r = route;
+                hasRoute = r != null;
+                if (r != null) {
+                    for (int i = 0; i < seg && i < r.length - 1; i++)
+                        done += GeoMath.distance(r[i][0], r[i][1], r[i + 1][0], r[i + 1][1]);
+                    done += routeOffset;
+                }
+            }
+            double[] p = running ? jittered() : new double[]{lat, lng};
             o.put("running", running);
-            o.put("lat", baseLat).put("lng", baseLng);
+            o.put("lat", lat).put("lng", lng);
             o.put("curLat", p[0]).put("curLng", p[1]);
-            o.put("speed", speed).put("bearing", bearing);
-            o.put("routeActive", routeActive);
-            o.put("paused", routeActive && pauseUntil > SystemClock.elapsedRealtime());
-            o.put("steps", Math.floor(stepsTotal)).put("burstLeft", Math.ceil(burstLeft));
-            if (route != null) {
-                double done = 0;
-                for (int i = 0; i < routeSeg && i < route.length - 1; i++)
-                    done += GeoMath.distance(route[i][0], route[i][1], route[i + 1][0], route[i + 1][1]);
-                done += routeOffset;
-                o.put("routeDone", done).put("routeTotal", routeTotal).put("routeSeg", routeSeg);
+            o.put("speed", spd).put("bearing", brg);
+            o.put("routeActive", rAct);
+            o.put("paused", paused);
+            o.put("steps", Math.floor(steps)).put("burstLeft", Math.ceil(burst));
+            if (hasRoute) {
+                o.put("routeDone", done).put("routeTotal", total).put("routeSeg", seg);
             }
             o.put("joystick", joystick != null && joystick.isShown());
             o.put("providers", providers.hasProviders());
