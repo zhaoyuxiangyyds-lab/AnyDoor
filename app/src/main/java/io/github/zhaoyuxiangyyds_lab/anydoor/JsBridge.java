@@ -184,6 +184,11 @@ public class JsBridge {
             o.put("configRevision", Config.revision());
             o.put("mirrorRevision", Config.mirrorRevision());
             o.put("mirrorError", Config.mirrorError());
+            Config.pushToSystem(act);
+            o.put("binderSynced", Config.binderSynced());
+            o.put("binderRevision", Config.binderRevision());
+            o.put("suPath", RootShell.suPath());
+            o.put("batteryIgnored", isBatteryOptimizationIgnored());
             o.put("root", RootShell.available());
             RootShell.Result ap = RootShell.run("appops get " + Keys.PKG + " android:mock_location");
             o.put("mockAllowed", ap.out.contains("allow"));
@@ -206,6 +211,7 @@ public class JsBridge {
                 o.put("sysChannel", probe.getString("channel", ""));
                 o.put("sysStarted", probe.getBoolean("started", false));
                 o.put("mockGrant", probe.getBoolean("mockGrant", false));
+                o.put("sysSyncHook", probe.getBoolean("syncHook", false));
                 o.put("sysSdk", probe.getInt("sdk", 0));
                 o.put("sysHooks", probe.getString("hooks", ""));
                 o.put("sysPump", probe.getString("pump", ""));
@@ -273,6 +279,8 @@ public class JsBridge {
         sb.append(r.out.contains("mock_ok") ? "✓ 已授予模拟位置权限\n" : "✗ 模拟位置权限失败: " + r.err + "\n");
         r = RootShell.run("appops set " + Keys.PKG + " SYSTEM_ALERT_WINDOW allow && echo ov_ok");
         sb.append(r.out.contains("ov_ok") ? "✓ 已授予悬浮窗权限\n" : "✗ 悬浮窗权限失败: " + r.err + "\n");
+        r = RootShell.run("dumpsys deviceidle whitelist +" + Keys.PKG + " && echo idle_ok");
+        sb.append(r.out.contains("idle_ok") ? "✓ 已加入电池优化白名单（防止后台冻结掉线）\n" : "· 电池白名单跳过（可手动在系统设置中允许后台运行）\n");
         r = RootShell.run("ls /data/adb/lspd/cli >/dev/null 2>&1 && echo yes");
         if (r.out.contains("yes")) {
             // Do not replace the user's entire scope list (which may contain WeChat/DingTalk).
@@ -285,6 +293,61 @@ public class JsBridge {
         String syncError = Config.syncNow(act);
         sb.append(syncError.isEmpty() ? "✓ 配置快照已写入，刷新环境检查确认系统是否读到\n" : "✗ " + syncError + "\n");
         return sb.toString().trim();
+    }
+
+    private boolean isBatteryOptimizationIgnored() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) act.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(Keys.PKG);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void requestIgnoreBattery() {
+        act.runOnUiThread(() -> {
+            try {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + Keys.PKG));
+                act.startActivity(i);
+            } catch (Throwable t) {
+                try {
+                    act.startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
+    /** Force-stop selected target apps (e.g. WeChat / DingTalk) via root to flush cached SDK fixes. */
+    @JavascriptInterface
+    public void forceStopAppsAsync(final int id, final String pkgsCsv) {
+        pool.submit(() -> {
+            try {
+                if (pkgsCsv == null || pkgsCsv.trim().isEmpty()) {
+                    cb(id, new JSONObject().put("ok", true).put("count", 0));
+                    return;
+                }
+                StringBuilder cmd = new StringBuilder();
+                int n = 0;
+                for (String raw : pkgsCsv.split(",")) {
+                    String pkg = raw.trim();
+                    if (pkg.isEmpty() || Keys.PKG.equals(pkg) || !pkg.matches("[a-zA-Z0-9._]+")) continue;
+                    if (cmd.length() > 0) cmd.append("; ");
+                    cmd.append("am force-stop ").append(pkg);
+                    n++;
+                }
+                if (n == 0) {
+                    cb(id, new JSONObject().put("ok", true).put("count", 0));
+                    return;
+                }
+                RootShell.Result r = RootShell.run(cmd.toString());
+                cb(id, new JSONObject().put("ok", r.ok()).put("count", n).put("error", r.ok() ? "" : (r.err.isEmpty() ? "Root 未授权" : r.err)));
+            } catch (Exception e) {
+                cb(id, err(String.valueOf(e)));
+            }
+        });
     }
 
     @JavascriptInterface

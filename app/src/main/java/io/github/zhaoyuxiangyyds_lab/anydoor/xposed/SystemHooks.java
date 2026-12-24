@@ -34,7 +34,7 @@ final class SystemHooks {
     private static final int EVENT_CELL_INFO_CHANGED = 11;
 
     /** Hook counts, reported back to the app through the probe provider (see LastLocationHook). */
-    private static volatile int lastHooks, deliverHooks, reportHooks, acceptHooks, mockGrantHooks, cellGateHooks;
+    private static volatile int lastHooks, deliverHooks, reportHooks, acceptHooks, mockGrantHooks, cellGateHooks, syncHooks;
     private static final java.util.concurrent.atomic.AtomicLong deliveries = new java.util.concurrent.atomic.AtomicLong();
     private static volatile long lastDelivery;
     private static volatile String wifiState = "none", connState = "none";
@@ -70,6 +70,24 @@ final class SystemHooks {
             for (Class<?> c : targets) n += HookUtil.hookAll(c, "getLastLocation", new LastLocationHook(st));
             lastHooks = n;
             HookEntry.log("getLastLocation hooks: " + n + " on " + targets.size() + " classes");
+
+            // Authenticated rootless Binder config push from our app (LocationManager.sendExtraCommand)
+            int sn = 0;
+            XC_MethodHook syncHook = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam p) {
+                    if (p.args == null || p.args.length < 3) return;
+                    if (!Keys.SYNC_PROVIDER.equals(p.args[0]) || !Keys.SYNC_CMD.equals(p.args[1])) return;
+                    if (!(p.args[2] instanceof Bundle)) return;
+                    if (!isOwnAppUid(p.thisObject, Binder.getCallingUid())) return;
+                    String json = ((Bundle) p.args[2]).getString("json");
+                    boolean ok = st.acceptDirect(json);
+                    p.setResult(ok);
+                }
+            };
+            for (Class<?> c : targets) sn += HookUtil.hookAll(c, "sendExtraCommand", syncHook);
+            syncHooks = sn;
+            HookEntry.log("sendExtraCommand sync hooks: " + sn);
 
             // Android 8.1 - 11: per-receiver delivery
             Class<?> recv = XposedHelpers.findClassIfExists(lms.getName() + "$Receiver", cl);
@@ -480,11 +498,18 @@ final class SystemHooks {
         return n;
     }
 
+    /** Strictly verifies via PackageManager UID mapping (never trusting caller-supplied strings). */
+    private static boolean isOwnAppUid(Object service, int uid) {
+        String[] pkgs = HookUtil.packagesForUid(HookUtil.context(service), uid);
+        for (String pkg : pkgs) if (Keys.PKG.equals(pkg)) return true;
+        return false;
+    }
+
     /** Summary of what got hooked, for the app's environment check. */
     static String hookSummary() {
         return "last=" + lastHooks + " deliver=" + deliverHooks + " report=" + reportHooks
-                + " accept=" + acceptHooks + " mock=" + mockGrantHooks + " wifi=" + wifiState
-                + " conn=" + connState + " cellgate=" + cellGateHooks + " pump=" + Pump.status();
+                + " accept=" + acceptHooks + " mock=" + mockGrantHooks + " sync=" + syncHooks
+                + " wifi=" + wifiState + " conn=" + connState + " cellgate=" + cellGateHooks + " pump=" + Pump.status();
     }
 
     /** SSID → <unknown ssid>, network id → -1 on a WifiInfo copy (privacy mode). */
@@ -629,6 +654,7 @@ final class SystemHooks {
                 b.putString("channel", st.channel());
                 b.putBoolean("started", st.started());
                 b.putBoolean("mockGrant", mockGrantHooks > 0);
+                b.putBoolean("syncHook", syncHooks > 0);
                 b.putInt("sdk", Build.VERSION.SDK_INT);
                 b.putString("hooks", hookSummary());
                 b.putString("wifi", wifiState);

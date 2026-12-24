@@ -42,7 +42,8 @@ public class CoreTest {
         m.put("lat","31");m.put("lng","121");m.put("started",true);
         ConfigSnapshot s=ConfigSnapshot.from(m);
         check(s!=null&&s.started(1000,100),"valid active snapshot");
-        check(!s.started(17000,16100),"lease expires if driver heartbeat stops");
+        check(s.started(60000,59100),"snapshot survives 60s background throttle");
+        check(!s.started(1000+ConfigSnapshot.LEASE_MS+2000,100+ConfigSnapshot.LEASE_MS+1000),"lease expires if driver heartbeat stops");
         check(!s.started(1000,50),"elapsed time reset invalidates old lease");
         m.put("started",false);check(!ConfigSnapshot.from(m).started(1000,100),"stop snapshot never activates");
         m.put("lat","NaN");check(ConfigSnapshot.from(m)==null,"NaN rejected");

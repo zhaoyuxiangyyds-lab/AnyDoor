@@ -2,16 +2,19 @@ package io.github.zhaoyuxiangyyds_lab.anydoor;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.location.LocationManager;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Base64;
 import org.json.JSONObject;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Private app storage + standard XSharedPreferences and an atomic root snapshot. No NSP dependency. */
+/** Private app storage + authenticated Binder push + XSharedPreferences + atomic root snapshot. */
 public final class Config {
     public static final String MIRROR_PATH = "/data/system/anydoor_prefs.json";
     private static final ScheduledExecutorService IO = Executors.newSingleThreadScheduledExecutor();
+    private static Context appContext;
     private static SharedPreferences cfgPrefs;
     private static long revision;
     private static long requested, completed;
@@ -19,9 +22,15 @@ public final class Config {
     private static int mirrorFailures;
     private static volatile String mirrorError = "尚未同步";
     private static volatile long mirrorRevision;
+    private static volatile boolean binderSynced;
+    private static volatile long binderRevision;
     private Config() {}
 
     public static synchronized SharedPreferences config(Context c) {
+        if (appContext == null && c != null) {
+            Context app = c.getApplicationContext();
+            appContext = app != null ? app : c;
+        }
         if (cfgPrefs == null) {
             cfgPrefs = c.getSharedPreferences(Keys.CONFIG, Context.MODE_PRIVATE);
             revision = cfgPrefs.getLong(ConfigSnapshot.REVISION, 0);
@@ -38,12 +47,58 @@ public final class Config {
                 .putLong(ConfigSnapshot.ELAPSED, SystemClock.elapsedRealtime()).commit();
         if (!ok) mirrorError = "保存配置失败";
         mirrorFailures = 0;
-        mirror();
+        boolean pushed = pushToSystem(appContext);
+        if (!pushed) mirror();
+        else if (mirrorRevision == 0) mirror();
         return ok;
     }
+
+    /**
+     * Lightweight lease heartbeat used by SpoofService: avoids spawning a root `su` process every
+     * few seconds when the authenticated Binder channel is active (which also prevents OEM background
+     * freezers from penalizing or stalling the service).
+     */
+    public static synchronized void heartbeat(Context c) {
+        SharedPreferences p = config(c);
+        revision = Math.max(revision + 1, System.currentTimeMillis());
+        p.edit().putLong(ConfigSnapshot.REVISION, revision).putInt(ConfigSnapshot.SCHEMA, 1)
+                .putLong(ConfigSnapshot.WALL, System.currentTimeMillis())
+                .putLong(ConfigSnapshot.ELAPSED, SystemClock.elapsedRealtime()).apply();
+        if (!pushToSystem(c)) mirror();
+    }
+
+    /** Push current snapshot directly to system_server over authenticated Binder IPC (rootless). */
+    public static boolean pushToSystem(Context c) {
+        Context ctx = c != null ? c : appContext;
+        if (ctx == null) return false;
+        JSONObject snapshot;
+        long rev;
+        synchronized (Config.class) {
+            if (cfgPrefs == null) return false;
+            snapshot = toJson(cfgPrefs);
+            rev = revision;
+        }
+        try {
+            LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            if (lm == null) return false;
+            Bundle b = new Bundle();
+            b.putString("json", snapshot.toString());
+            boolean ok = lm.sendExtraCommand(Keys.SYNC_PROVIDER, Keys.SYNC_CMD, b);
+            if (ok) {
+                binderSynced = true;
+                binderRevision = rev;
+            }
+            return ok;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     public static synchronized long revision() { return revision; }
     public static String mirrorError() { return mirrorError; }
     public static long mirrorRevision() { return mirrorRevision; }
+    public static boolean binderSynced() { return binderSynced; }
+    public static long binderRevision() { return binderRevision; }
 
     public static synchronized void mirror() {
         requested++;
@@ -87,15 +142,16 @@ public final class Config {
     /** Called off the UI thread by explicit repair and diagnostics. */
     public static String syncNow(Context c) {
         config(c);
+        boolean binderOk = pushToSystem(c);
         synchronized (Config.class) {
             mirrorFailures = 0;
             mirror(); long target = requested, end = SystemClock.elapsedRealtime() + 14000;
             while (completed < target) {
                 long left = end - SystemClock.elapsedRealtime();
-                if (left <= 0) return "配置同步超时";
+                if (left <= 0) return binderOk ? "" : "配置同步超时";
                 try { Config.class.wait(left); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return "配置同步被中断"; }
             }
-            return mirrorError;
+            return binderOk ? "" : mirrorError;
         }
     }
 

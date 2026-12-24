@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -48,6 +49,7 @@ public class SpoofService extends Service {
 
     private final Object stateLock = new Object();
     private LocationManager lm;
+    private PowerManager.WakeLock wakeLock;
     private Handler ui;
     private Handler bg;
     private HandlerThread bgThread;
@@ -166,6 +168,7 @@ public class SpoofService extends Service {
         Config.commit(Config.config(this).edit().putBoolean(Keys.STARTED, false));
         removeProviders();
         setJoystickVisible(false);
+        releaseWakeLock();
         bg.removeCallbacksAndMessages(null);
         bgThread.quitSafely();
         instance = null;
@@ -183,6 +186,7 @@ public class SpoofService extends Service {
         reloadParams(c);
         Config.commit(c.edit().putBoolean(Keys.STARTED, true));
         startForeground(NOTIF_ID, buildNotification());
+        acquireWakeLock();
         if (running) return;
         running = true;
         permissionsReady = false;
@@ -214,8 +218,31 @@ public class SpoofService extends Service {
                 .putString(Keys.SPEED, "0"));
         setJoystickVisible(false);
         removeProviders();
+        releaseWakeLock();
         stopForeground(true);
         stopSelf();
+    }
+
+    private void acquireWakeLock() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, Keys.PKG + ":spoof");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+        } catch (Throwable t) {
+            Log.w(TAG, "wakelock acquire: " + t);
+        }
+    }
+
+    private void releaseWakeLock() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Throwable ignored) {
+        }
     }
 
     /** Re-read tunables that the UI may change while running. */
@@ -262,7 +289,7 @@ public class SpoofService extends Service {
             if (permissionsReady) addProviders();
             if (now - lastHeartbeat >= 3000) {
                 lastHeartbeat = now;
-                Config.commit(c.edit());
+                Config.heartbeat(SpoofService.this);
             }
             boolean moving = false;
             if (joyX != 0 || joyY != 0) {

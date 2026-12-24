@@ -71,7 +71,7 @@ public class MainActivity extends Activity {
                 LegacyPrefsMigration.migrate(this);
                 Config.ensureDefaults(this);
                 if (!SpoofService.isRunning()) Config.commit(Config.config(this).edit().putBoolean(Keys.STARTED, false));
-                Config.mirror();
+                if (!Config.pushToSystem(this)) Config.mirror();
                 runOnUiThread(() -> { if (!isFinishing() && !isDestroyed()) initializeUi(); });
             } catch (Exception e) {
                 runOnUiThread(() -> {
@@ -91,8 +91,14 @@ public class MainActivity extends Activity {
         web.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override
             public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
-                insetTopPx = insets.getSystemWindowInsetTop();
-                insetBottomPx = insets.getSystemWindowInsetBottom();
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                    insetTopPx = bars.top;
+                    insetBottomPx = bars.bottom;
+                } else {
+                    insetTopPx = insets.getSystemWindowInsetTop();
+                    insetBottomPx = insets.getSystemWindowInsetBottom();
+                }
                 pushInsetsToWeb();
                 return insets;
             }
@@ -159,15 +165,25 @@ public class MainActivity extends Activity {
     private void applyWindowStyle() {
         Window w = getWindow();
         w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+        w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
         boolean night = isNight();
-        // Edge-to-edge translucent status bar so the map bleeds cleanly to the top edge.
+        // Full edge-to-edge: both top status bar and bottom gesture pill ("小白条") are transparent.
         w.setStatusBarColor(Color.TRANSPARENT);
-        w.setNavigationBarColor(night ? 0xFF1F2129 : 0xFFFFFFFF);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            w.setNavigationBarContrastEnforced(false);
+            w.setStatusBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
         View d = w.getDecorView();
         int f = d.getSystemUiVisibility()
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (!night) {
             f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (Build.VERSION.SDK_INT >= 26) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;

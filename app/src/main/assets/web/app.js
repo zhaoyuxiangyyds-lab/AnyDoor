@@ -52,6 +52,7 @@ function showToast(m, opts) {
   }, (opts && opts.duration) || (opts && opts.undo ? 3600 : 1900));
 }
 const vib = (ms) => { try { N.vibrate(ms || 12); } catch (e) {} };
+const T = (key, zh, ...args) => (window.I18N ? window.I18N.t(key, zh, ...args) : zh);
 
 /* ==== helpers ==== */
 const $ = (s, r = document) => r.querySelector(s);
@@ -249,16 +250,17 @@ function pickTarget(lat, lng, opts = {}) {
   updateSheet();
   N.setTarget(lat, lng);
   if (opts.undoable && prev && !near(prev, S.target)) {
-    toast('模拟位置已更新', {
+    toast(T('toastUpdated', '模拟位置已更新'), {
+      actText: T('undo', '撤销'),
       undo: () => {
         pickTarget(prev.lat, prev.lng, { name: prev.name, addr: prev.addr, fly: true, reverse: false });
-        toast('已恢复原位置');
+        toast(T('toastReverted', '已恢复原位置'));
       },
     });
   }
   if (opts.reverse) {
     const my = ++reverseSeq;
-    S.addr = '正在解析地址…'; updateSheet();
+    S.addr = T('toastResolving', '正在解析地址…'); updateSheet();
     call('reverse', lat, lng).then(r => {
       if (my !== reverseSeq) return;
       if (r && r.ok) {
@@ -282,17 +284,17 @@ function displayCoords() {
   return fmt(a) + ', ' + fmt(b);
 }
 function updateSheet() {
-  $('#tName').textContent = S.name || (S.target ? '已选位置' : '点击地图选择位置');
+  $('#tName').textContent = S.name || (S.target ? T('sheetPickedTitle', '已选位置') : T('sheetPickTitle', '点击地图选择位置'));
   const fallbackSub = S.running
-    ? (S.routeRunning ? '路线模拟运行中' : '正在持续推送当前位置')
-    : (S.target ? '点击「开始模拟」应用此位置，或拖动大头针微调' : '拖动大头针微调，或在上方搜索 / 粘贴坐标');
+    ? (S.routeRunning ? T('sheetRouteSub', '路线模拟运行中') : T('sheetRunningSub', '正在持续推送当前位置'))
+    : (S.target ? T('sheetIdleSub', '点击「开始模拟」应用此位置，或拖动大头针微调') : T('sheetPickSub', '拖动大头针微调，或在上方搜索 / 粘贴坐标'));
   $('#tAddr').textContent = S.addr || fallbackSub;
   $('#coordText').textContent = displayCoords();
   const fav = S.target && S.favs.some(f => near(f, S.target));
   $('#btnFav').classList.toggle('on', !!fav);
   const go = $('#btnGo');
   go.classList.toggle('stop', S.running);
-  $('#goText').textContent = S.running ? '停止模拟' : '开始模拟';
+  $('#goText').textContent = S.running ? T('btnStop', '停止模拟') : T('btnStart', '开始模拟');
 }
 const near = (a, b) => Math.abs(a.lat - b.lat) < 1e-6 && Math.abs(a.lng - b.lng) < 1e-6;
 
@@ -411,27 +413,42 @@ function toggleFav() {
 
 /* ==== spoof toggle ==== */
 async function toggleSpoof() {
-  if (!S.running && !S.target) { toast('请先选择一个位置'); return; }
+  if (!S.running && !S.target) { toast(T('toastNeedTarget', '请先选择一个位置')); return; }
   S.running = !S.running;
   if (!S.running) S.locked = false;
   N.setStarted(S.running);
   updateSheet(); updatePill(); scheduleStatusPoll();
   vib(S.running ? 18 : 10);
-  if (S.running) { toast('已开始模拟 · 可在环境检查确认同步'); addHistory({ name: S.name || '地图选点', addr: S.addr, lat: S.target.lat, lng: S.target.lng }); }
-  else toast('已停止模拟');
+  if (S.running) {
+    toast(T('toastStarted', '已开始模拟 · 可在环境检查确认同步'));
+    addHistory({ name: S.name || T('toastMapPick', '地图选点'), addr: S.addr, lat: S.target.lat, lng: S.target.lng });
+    maybeAutoRestartApps();
+  } else {
+    toast(T('toastStopped', '已停止模拟'));
+  }
   setTimeout(refreshStatus, 400);
+}
+async function maybeAutoRestartApps() {
+  if (typeof N.forceStopAppsAsync !== 'function') return;
+  const on = (await getApp('auto_restart', 'false')) === 'true';
+  const csv = (await getApp('restart_apps', '') || '').trim();
+  if (!on || !csv) return;
+  setTimeout(async () => {
+    const r = await call('forceStopAppsAsync', csv);
+    if (r && r.ok && r.count > 0) toast(T('toastRestarted', '已重启 {0} 个目标应用以清缓存', r.count));
+  }, 300);
 }
 function updatePill() {
   const p = $('#pill');
   p.classList.toggle('on', S.running);
   p.classList.toggle('warn', !!S.mockError);
-  $('#pillText').textContent = S.running ? (S.routeRunning ? '路线模拟中' : '模拟中') : '未开始';
+  $('#pillText').textContent = S.running ? (S.routeRunning ? T('pillRoute', '路线模拟中') : T('pillOn', '模拟中')) : T('pillIdle', '未开始');
   const lk = $('#btnLock');
   if (lk) {
     lk.classList.toggle('hidden', !S.running);
     lk.classList.toggle('locked', S.locked);
     const lt = $('#lockText');
-    if (lt) lt.textContent = S.locked ? '已锁定' : '防误触';
+    if (lt) lt.textContent = S.locked ? T('lockOn', '已锁定') : T('lockOff', '防误触');
   }
 }
 
@@ -660,75 +677,109 @@ let cfg = {};
 async function renderSettings() {
   cfg = await getConfig();
   const b = $('#settingsBody'); b.innerHTML = '';
-  b.appendChild(sectionTitle('模拟参数'));
+  b.appendChild(sectionTitle(T('secSim', '模拟参数')));
   const c1 = el('div', 'card');
-  c1.appendChild(rangeRow('随机漂移半径', 'jitter', 0, 30, 1, +cfg.jitter || 0, 'm', '让坐标在小范围内随机抖动，更接近真实 GPS。0 为固定不动。'));
-  c1.appendChild(numRow('海拔高度', 'alt', +cfg.alt || 50, 'm', false, -500, 10000));
-  c1.appendChild(numRow('定位精度', 'acc', +cfg.acc || 8, 'm', false, 1, 500));
-  c1.appendChild(numRow('刷新间隔', 'interval', +cfg.interval || 1000, 'ms', true, 200, 30000));
+  c1.appendChild(rangeRow(T('lblJitter', '随机漂移半径'), 'jitter', 0, 30, 1, +cfg.jitter || 0, 'm', T('descJitter', '让坐标在小范围内随机抖动，更接近真实 GPS。0 为固定不动。')));
+  c1.appendChild(numRow(T('lblAlt', '海拔高度'), 'alt', +cfg.alt || 50, 'm', false, -500, 10000));
+  c1.appendChild(numRow(T('lblAcc', '定位精度'), 'acc', +cfg.acc || 8, 'm', false, 1, 500));
+  c1.appendChild(numRow(T('lblInterval', '刷新间隔'), 'interval', +cfg.interval || 1000, 'ms', true, 200, 30000));
   b.appendChild(c1);
 
-  b.appendChild(sectionTitle('防检测 / 生效范围'));
+  b.appendChild(sectionTitle(T('secKeepAlive', '后台保活与目标应用重启')));
+  const ck = el('div', 'card');
+  const batRow = el('div', 'row col');
+  batRow.innerHTML = '<div class="rl"><div>' + esc(T('lblBatKeep', '忽略电池优化（防止后台冻结掉线）')) + '</div><div class="desc">' + esc(T('descBatKeep', '国产 ROM 常在切后台 10~15 秒后冻结应用导致定位掉落。开启后配合唤醒锁可长时间后台保活，无需再挂小窗。')) + '</div></div><div class="toolbar"><button class="chip primary" id="setBatBtn">' + esc(T('btnBatAllow', '允许后台无限制运行')) + '</button></div>';
+  ck.appendChild(batRow);
+  const autoRes = (await getApp('auto_restart', 'false')) === 'true';
+  const arRow = el('label', 'row switch');
+  arRow.innerHTML = '<div class="rl">' + esc(T('lblAutoRestart', '开始模拟时自动重启目标应用')) + '<div class="desc">' + esc(T('descAutoRestart', '类似 Location Spoofer，开始模拟时强制停止所选应用（如微信/钉钉）以清掉定位 SDK 缓存。需要 Root。')) + '</div></div><input type="checkbox" id="autoRestart"' + (autoRes ? ' checked' : '') + '><i></i>';
+  ck.appendChild(arRow);
+  const raRow = el('div', 'row col');
+  raRow.innerHTML = '<div class="rl"><input type="text" class="wide" id="restartApps" placeholder="' + esc(T('phRestartApps', '目标应用包名，逗号分隔，如 com.tencent.mm')) + '"><div class="toolbar"><button class="chip" id="restartPick">' + esc(T('btnPickApps', '从已安装应用选择')) + '</button><button class="chip" id="restartNow">' + esc(T('btnRestartNow', '立即重启目标应用')) + '</button><button class="chip" id="restartClear">' + esc(T('btnClearList', '清空')) + '</button></div></div>';
+  ck.appendChild(raRow);
+  b.appendChild(ck);
+  $('#setBatBtn').onclick = () => { if (N.requestIgnoreBattery) N.requestIgnoreBattery(); else toast('请在系统电池设置中允许任意门后台运行'); };
+  $('#autoRestart').onchange = (e) => { setApp('auto_restart', e.target.checked ? 'true' : 'false'); toast(T('saved', '已保存')); };
+  $('#restartApps').value = await getApp('restart_apps', '');
+  $('#restartApps').onchange = () => { setApp('restart_apps', $('#restartApps').value.trim()); toast(T('saved', '已保存')); };
+  $('#restartPick').onclick = () => openAppPicker($('#restartApps').value, (val) => { $('#restartApps').value = val; setApp('restart_apps', val); });
+  $('#restartClear').onclick = () => { $('#restartApps').value = ''; setApp('restart_apps', ''); toast(T('saved', '已清空')); };
+  $('#restartNow').onclick = async () => {
+    const csv = $('#restartApps').value.trim();
+    if (!csv) { toast(T('phRestartApps', '请先选择要重启的目标应用')); return; }
+    if (typeof N.forceStopAppsAsync !== 'function') { toast('不支持'); return; }
+    const r = await call('forceStopAppsAsync', csv);
+    if (r && r.ok) toast(T('toastRestarted', '已重启 {0} 个目标应用以清缓存', r.count || 0));
+    else toast(T('toastRestartFail', '重启失败：{0}', (r && r.error) || 'Root 未授权'));
+  };
+
+  b.appendChild(sectionTitle(T('secAnti', '防检测 / 生效范围')));
   const c2 = el('div', 'card');
-  c2.appendChild(switchRow('屏蔽 WiFi 定位', 'wifi_block', cfg.wifi_block !== false, '隐藏周围 WiFi，避免被反推真实位置（强烈建议开启）'));
-  c2.appendChild(switchRow('屏蔽基站定位', 'cell_block', cfg.cell_block !== false, '隐藏基站信息，防止运营商定位反推'));
-  c2.appendChild(switchRow('屏蔽原始 GNSS', 'gnss_block', cfg.gnss_block !== false, '屏蔽卫星原始观测量，防止应用自行解算'));
-  c2.appendChild(switchRow('推送到测试定位源', 'mock_driver', cfg.mock_driver !== false, '室内无 GPS 信号时也能持续输出定位'));
-  c2.appendChild(switchRow('同时模拟网络定位', 'mock_network', cfg.mock_network !== false, '连同 network provider 一起改写'));
+  c2.appendChild(switchRow(T('lblWifi', '屏蔽 WiFi 定位'), 'wifi_block', cfg.wifi_block !== false, T('descWifi', '隐藏周围 WiFi，避免被反推真实位置（强烈建议开启）')));
+  c2.appendChild(switchRow(T('lblCell', '屏蔽基站定位'), 'cell_block', cfg.cell_block !== false, T('descCell', '隐藏基站信息，防止运营商定位反推')));
+  c2.appendChild(switchRow(T('lblGnss', '屏蔽原始 GNSS'), 'gnss_block', cfg.gnss_block !== false, T('descGnss', '屏蔽卫星原始观测量，防止应用自行解算')));
+  c2.appendChild(switchRow(T('lblMockDriver', '推送到测试定位源'), 'mock_driver', cfg.mock_driver !== false, T('descMockDriver', '室内无 GPS 信号时也能持续输出定位')));
+  c2.appendChild(switchRow(T('lblMockNet', '同时模拟网络定位'), 'mock_network', cfg.mock_network !== false, T('descMockNet', '连同 network provider 一起改写')));
   b.appendChild(c2);
 
-  b.appendChild(sectionTitle('豁免应用（保留真实定位）'));
+  b.appendChild(sectionTitle(T('secExempt', '豁免应用（保留真实定位）')));
   const c3 = el('div', 'card');
   const row = el('div', 'row col');
-  row.innerHTML = '<div class="rl"><input type="text" class="wide" id="exempt" placeholder="包名，逗号分隔，如 com.autonavi.minimap"><div class="toolbar"><button class="chip" id="exemptPick">从已安装应用选择</button><button class="chip" id="exemptClear">清空豁免</button></div><div class="desc">豁免应用照常收到真实定位。设置后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。</div></div>';
+  row.innerHTML = '<div class="rl"><input type="text" class="wide" id="exempt" placeholder="' + esc(T('phExempt', '包名，逗号分隔，如 com.autonavi.minimap')) + '"><div class="toolbar"><button class="chip" id="exemptPick">' + esc(T('btnPickApps', '从已安装应用选择')) + '</button><button class="chip" id="exemptClear">' + esc(T('btnClearList', '清空豁免')) + '</button></div><div class="desc">' + esc(T('descExempt', '豁免应用照常收到真实定位。设置后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。')) + '</div></div>';
   c3.appendChild(row);
   const tip = el('div', 'card warn-card');
-  tip.innerHTML = '<b>高德 / 微信 / 得力e+ / 分身多开类应用：不用加进作用域，也不要设为豁免。</b><ul class="tight"><li>改定位、屏蔽 WiFi/基站都在系统框架侧完成，只需勾「系统框架」「电话」「蓝牙」。</li><li>把这类应用加进作用域，可能触发它们的自我保护而<b>闪退</b>。</li><li>设成豁免＝它继续用真实定位，那就改不了它。</li></ul>';
+  tip.innerHTML = T('exemptWarnHtml', '<b>高德 / 微信 / 得力e+ / 分身多开类应用：不用加进作用域，也不要设为豁免。</b><ul class="tight"><li>改定位、屏蔽 WiFi/基站都在系统框架侧完成，只需勾「系统框架」「电话」「蓝牙」。</li><li>把这类应用加进作用域，可能触发它们的自我保护而<b>闪退</b>。</li><li>设成豁免＝它继续用真实定位，那就改不了它。</li></ul>');
   b.appendChild(tip);
   b.appendChild(c3);
   $('#exempt').value = cfg.exempt || '';
-  $('#exempt').onchange = () => { saveConfig({ exempt: $('#exempt').value.trim() }); toast('豁免设置已保存'); };
-  $('#exemptPick').onclick = openExemptPicker;
-  $('#exemptClear').onclick = () => { $('#exempt').value = ''; saveConfig({ exempt: '' }); toast('已清空豁免应用'); };
+  $('#exempt').onchange = () => { saveConfig({ exempt: $('#exempt').value.trim() }); toast(T('saved', '豁免设置已保存')); };
+  $('#exemptPick').onclick = () => openAppPicker($('#exempt').value, (val) => { $('#exempt').value = val; saveConfig({ exempt: val }); });
+  $('#exemptClear').onclick = () => { $('#exempt').value = ''; saveConfig({ exempt: '' }); toast(T('saved', '已清空豁免应用')); };
 
-  b.appendChild(sectionTitle('坐标与地址'));
+  b.appendChild(sectionTitle(T('secGeo', '坐标与地址')));
   const c4 = el('div', 'card');
-  c4.appendChild(segRow('输入坐标系', ['wgs84', 'gcj02', 'bd09'], ['WGS84 (GPS)', '火星 GCJ02', '百度 BD09'], S.crs, (v) => { S.crs = v; setApp('input_crs', v); updateSheet(); }));
-  c4.appendChild(segRow('搜索来源', ['auto', 'amap', 'nominatim'], ['自动', '高德', 'OSM'], S.searchSrc, (v) => { S.searchSrc = v; setApp('search_src', v); }));
+  c4.appendChild(segRow(T('lblInputCrs', '输入坐标系'), ['wgs84', 'gcj02', 'bd09'], ['WGS84 (GPS)', 'GCJ02', 'BD09'], S.crs, (v) => { S.crs = v; setApp('input_crs', v); updateSheet(); }));
+  c4.appendChild(segRow(T('lblSearchSrc', '搜索来源'), ['auto', 'amap', 'nominatim'], [T('srcAuto', '自动'), T('srcAmap', '高德'), T('srcOsm', 'OSM')], S.searchSrc, (v) => { S.searchSrc = v; setApp('search_src', v); }));
   const keyRow = el('div', 'row col');
-  keyRow.innerHTML = '<div class="rl"><input type="text" class="wide" id="amapKey" placeholder="高德 Web 服务 Key（可选，中国大陆搜索更准）"><div class="desc">在高德开放平台申请「Web服务」类型 Key，填入后国内地点搜索/逆地址更准确。</div></div>';
+  keyRow.innerHTML = '<div class="rl"><input type="text" class="wide" id="amapKey" placeholder="' + esc(T('phAmapKey', '高德 Web 服务 Key（可选，中国大陆搜索更准）')) + '"><div class="desc">' + esc(T('descAmapKey', '在高德开放平台申请「Web服务」类型 Key，填入后国内地点搜索/逆地址更准确。')) + '</div></div>';
   c4.appendChild(keyRow);
   b.appendChild(c4);
   $('#amapKey').value = await getApp('amap_key', '');
-  $('#amapKey').onchange = () => { setApp('amap_key', $('#amapKey').value.trim()); toast('高德 Key 已保存'); };
+  $('#amapKey').onchange = () => { setApp('amap_key', $('#amapKey').value.trim()); toast(T('saved', '高德 Key 已保存')); };
 
-  b.appendChild(sectionTitle('外观'));
+  b.appendChild(sectionTitle(T('secAppear', '外观与语言')));
   const c5 = el('div', 'card');
+  const langPref = await getApp('lang', 'auto');
+  c5.appendChild(segRow(T('lblLang', '语言 / Language'), ['auto', 'zh', 'en'], [T('langAuto', '跟随系统'), '简体中文', 'English'], langPref, (v) => {
+    setApp('lang', v);
+    if (window.I18N) window.I18N.setLang(v);
+    updateSheet(); updatePill(); renderSettings(); updateDrawerStatus();
+  }));
   const theme = await getApp('theme', 'auto');
-  c5.appendChild(segRow('主题', ['auto', 'light', 'dark'], ['跟随系统', '浅色', '深色'], theme, (v) => { setApp('theme', v); applyTheme(v); }));
+  c5.appendChild(segRow(T('lblTheme', '主题'), ['auto', 'light', 'dark'], [T('themeAuto', '跟随系统'), T('themeLight', '浅色'), T('themeDark', '深色')], theme, (v) => { setApp('theme', v); applyTheme(v); }));
   b.appendChild(c5);
 
-  b.appendChild(sectionTitle('数据'));
+  b.appendChild(sectionTitle(T('secData', '数据')));
   const c6 = el('div', 'card');
   const tb = el('div', 'toolbar');
-  tb.append(chip('导出全部设置', () => exportAll()), chip('导入设置', () => importAll()), chip('恢复默认', () => resetDefaults(), true));
+  tb.append(chip(T('btnExportAll', '导出全部设置'), () => exportAll()), chip(T('btnImportAll', '导入设置'), () => importAll()), chip(T('btnResetDef', '恢复默认'), () => resetDefaults(), true));
   c6.appendChild(tb);
   b.appendChild(c6);
 }
-async function openExemptPicker() {
+async function openAppPicker(initialCsv, onSave) {
   if (typeof N.listAppsAsync !== 'function') { toast('当前环境不支持读取应用列表'); return; }
-  const m = openModal('<h3>选择豁免应用</h3><input id="apQ" placeholder="搜索应用名或包名" autocomplete="off"><div class="picker-list" id="apList"><div class="muted small">正在读取已安装应用…</div></div><div class="actions"><button id="apCancel">取消</button><button class="primary" id="apOk">保存</button></div>');
+  const m = openModal('<h3>' + esc(T('btnPickApps', '选择应用')) + '</h3><input id="apQ" placeholder="' + esc(T('searchPh', '搜索应用名或包名')) + '" autocomplete="off"><div class="picker-list" id="apList"><div class="muted small">Loading…</div></div><div class="actions"><button id="apCancel">' + esc(T('cancel', '取消')) + '</button><button class="primary" id="apOk">' + esc(T('save', '保存')) + '</button></div>');
   m.querySelector('#apCancel').onclick = closeModal;
-  const selected = new Set((cfg.exempt || '').split(',').map(s => s.trim()).filter(Boolean));
+  const selected = new Set((initialCsv || '').split(',').map(s => s.trim()).filter(Boolean));
   const r = await call('listAppsAsync');
   const box = m.querySelector('#apList');
-  if (!r || !r.ok || !r.items) { box.innerHTML = '<div class="muted small">读取失败：' + esc(r && r.error || '未知错误') + '</div>'; return; }
+  if (!r || !r.ok || !r.items) { box.innerHTML = '<div class="muted small">' + esc(r && r.error || 'Error') + '</div>'; return; }
   const items = r.items;
   const draw = (q) => {
     const kw = (q || '').trim().toLowerCase();
     box.innerHTML = '';
     const filtered = kw ? items.filter(it => (it.name || '').toLowerCase().includes(kw) || (it.pkg || '').toLowerCase().includes(kw)) : items;
-    if (!filtered.length) { box.innerHTML = '<div class="muted small">没有匹配的应用</div>'; return; }
+    if (!filtered.length) { box.innerHTML = '<div class="muted small">No matches</div>'; return; }
     filtered.slice(0, 120).forEach(it => {
       const lab = el('label', 'pick-app');
       lab.innerHTML = '<span>' + esc(it.name) + '<small>' + esc(it.pkg) + '</small></span><input type="checkbox"' + (selected.has(it.pkg) ? ' checked' : '') + '>';
@@ -740,10 +791,9 @@ async function openExemptPicker() {
   m.querySelector('#apQ').oninput = (e) => draw(e.target.value);
   m.querySelector('#apOk').onclick = () => {
     const val = [...selected].join(', ');
-    if ($('#exempt')) $('#exempt').value = val;
-    saveConfig({ exempt: val });
+    onSave(val);
     closeModal();
-    toast(selected.size ? ('已豁免 ' + selected.size + ' 个应用') : '已清空豁免应用');
+    toast(T('saved', '已保存'));
   };
 }
 function sectionTitle(t) { return el('div', 'section-title', esc(t)); }
@@ -1087,35 +1137,35 @@ async function renderPrivacy() {
   const b = $('#privacyBody'); b.innerHTML = '';
   const on = !!cfg.privacy;
   const c0 = el('div', 'card');
-  c0.innerHTML = '<label class="big-switch switch"><div><div class="bt">一键隐私加固</div><div class="desc">对所有普通 App：屏蔽 WiFi / 基站 / GNSS / 蓝牙环境，伪造 IMEI、IMSI、ICCID、Android ID、序列号等设备标识，屏蔽气压计。不依赖是否正在模拟位置。</div></div><input type="checkbox" id="pvMaster"' + (on ? ' checked' : '') + '><i></i></label>';
+  c0.innerHTML = '<label class="big-switch switch"><div><div class="bt">' + esc(T('pvMasterTitle', '一键隐私加固')) + '</div><div class="desc">' + esc(T('pvMasterDesc', '对所有普通 App：屏蔽 WiFi / 基站 / GNSS / 蓝牙环境，伪造 IMEI、IMSI、ICCID、Android ID、序列号等设备标识，屏蔽气压计。不依赖是否正在模拟位置。')) + '</div></div><input type="checkbox" id="pvMaster"' + (on ? ' checked' : '') + '><i></i></label>';
   b.appendChild(c0);
-  $('#pvMaster').onchange = (e) => { N.privacyPreset(e.target.checked); vib(); toast(e.target.checked ? '隐私加固已开启' : '隐私加固已关闭'); setTimeout(renderPrivacy, 150); };
+  $('#pvMaster').onchange = (e) => { N.privacyPreset(e.target.checked); vib(); toast(e.target.checked ? T('saved', '隐私加固已开启') : T('saved', '隐私加固已关闭')); setTimeout(renderPrivacy, 150); };
 
-  b.appendChild(sectionTitle('细分开关'));
+  b.appendChild(sectionTitle(T('secPvToggles', '细分开关')));
   const c1 = el('div', 'card');
   const envOn = cfg.wifi_block !== false && cfg.cell_block !== false && cfg.gnss_block !== false;
-  const envRow = switchRow('屏蔽定位环境', '_env', envOn, 'WiFi 列表、基站、原始 GNSS 一律返回空（三项一起切换）');
+  const envRow = switchRow(T('pvEnvTitle', '屏蔽定位环境'), '_env', envOn, T('pvEnvDesc', 'WiFi 列表、基站、原始 GNSS 一律返回空（三项一起切换）'));
   envRow.querySelector('input').onchange = (e) => saveConfig({ wifi_block: e.target.checked, cell_block: e.target.checked, gnss_block: e.target.checked });
   c1.appendChild(envRow);
-  c1.appendChild(switchRow('伪造设备标识', 'id_spoof', cfg.id_spoof !== false, 'IMEI / MEID / IMSI / ICCID / Android ID / 序列号 / 本机号码；Android 10+ 普通 App 本就读不到 IMEI，此处主要覆盖 Android ID 与旧系统'));
-  c1.appendChild(switchRow('屏蔽蓝牙扫描', 'bt_block', cfg.bt_block !== false, '任何 App（包括系统设置）都扫不到蓝牙设备与 Beacon；需把「蓝牙」加入作用域'));
-  c1.appendChild(switchRow('屏蔽气压计', 'sensor_block', cfg.sensor_block !== false, '防止用气压反推楼层 / 海拔；仅对加入作用域的 App 生效'));
+  c1.appendChild(switchRow(T('pvIdTitle', '伪造设备标识'), 'id_spoof', cfg.id_spoof !== false, T('pvIdDesc', 'IMEI / MEID / IMSI / ICCID / Android ID / 序列号 / 本机号码；Android 10+ 普通 App 本就读不到 IMEI，此处主要覆盖 Android ID 与旧系统')));
+  c1.appendChild(switchRow(T('pvBtTitle', '屏蔽蓝牙扫描'), 'bt_block', cfg.bt_block !== false, T('pvBtDesc', '任何 App（包括系统设置）都扫不到蓝牙设备与 Beacon；需把「蓝牙」加入作用域')));
+  c1.appendChild(switchRow(T('pvSensorTitle', '屏蔽气压计'), 'sensor_block', cfg.sensor_block !== false, T('pvSensorDesc', '防止用气压反推楼层 / 海拔；仅对加入作用域的 App 生效')));
   b.appendChild(c1);
 
-  b.appendChild(sectionTitle('虚拟设备身份'));
+  b.appendChild(sectionTitle(T('secPvId', '虚拟设备身份')));
   const c2 = el('div', 'card');
   let ids = {};
   try { ids = JSON.parse(await N.getIdentity()); } catch (e) {}
   Object.keys(ID_LABELS).forEach(k => { const r = el('div', 'id-row'); r.innerHTML = '<span>' + ID_LABELS[k] + '</span><code>' + esc(ids[k] || '--') + '</code>'; c2.appendChild(r); });
   const tb = el('div', 'toolbar');
-  tb.append(chip('重新生成身份', () => confirmModal('重新生成', '将生成一套新的随机标识。部分 App（银行、支付、游戏）可能因此判定为新设备并要求重新登录。', async () => { try { await N.regenIdentity(); } catch (e) {} toast('已生成新身份'); renderPrivacy(); }, '生成', true)),
-    chip('复制', () => { N.copy(Object.keys(ID_LABELS).map(k => ID_LABELS[k] + ': ' + (ids[k] || '')).join('\n')); toast('已复制'); }));
+  tb.append(chip(T('btnRegenId', '重新生成身份'), () => confirmModal(T('btnRegenId', '重新生成'), '将生成一套新的随机标识。部分 App（银行、支付、游戏）可能因此判定为新设备并要求重新登录。', async () => { try { await N.regenIdentity(); } catch (e) {} toast(T('saved', '已生成新身份')); renderPrivacy(); }, T('ok', '生成'), true)),
+    chip(T('btnCopy', '复制'), () => { N.copy(Object.keys(ID_LABELS).map(k => ID_LABELS[k] + ': ' + (ids[k] || '')).join('\n')); toast(T('copied', '已复制')); }));
   c2.appendChild(tb);
-  const note = el('div', 'desc muted small'); note.style.marginTop = '8px'; note.textContent = '标识固定不变，App 会把它当作同一台「别的手机」。系统 App（设置 / SystemUI）、豁免应用看到的仍是真实值。';
+  const note = el('div', 'desc muted small'); note.style.marginTop = '8px'; note.textContent = T('pvIdNote', '标识固定不变，App 会把它当作同一台「别的手机」。系统 App（设置 / SystemUI）、豁免应用看到的仍是真实值。');
   c2.appendChild(note);
   b.appendChild(c2);
 
-  b.appendChild(sectionTitle('必须知道的边界'));
+  b.appendChild(sectionTitle(T('secPvBounds', '必须知道的边界')));
   const c3 = el('div', 'card warn-card');
   c3.innerHTML = '<div class="card-title">这些做不到，任何软件都做不到</div><ul class="tight">' +
     '<li><b>运营商</b>始终能通过基站知道 SIM 卡在哪；本工具只能挡住 App，挡不住运营商。真要不可定位：飞行模式 + 拔卡。</li>' +
@@ -1130,32 +1180,42 @@ async function renderPrivacy() {
 /* ==== env ==== */
 // Pure diagnostic decision, also exercised by tests. Missing fields mean incompatible protocol, not IO failure.
 function configDiagnosis(e) {
-  if (!e.systemHook) return ['bad', '系统模块未响应，请检查作用域并重启手机'];
+  const en = typeof window !== 'undefined' && window.I18N && window.I18N.lang === 'en';
+  if (!e.systemHook) return ['bad', en ? 'System module did not respond — check scope and reboot' : '系统模块未响应，请检查作用域并重启手机'];
   if (e.sysProtocol !== e.protocol || e.sysVersion !== e.version)
-    return ['bad', `应用 ${e.version || '?'} / 系统模块 ${e.sysVersion || '旧版'}：升级后请完整重启手机`];
-  if (!e.sysPrefs) return ['bad', '系统未读到有效配置：' + (e.sysError || '请点一键 Root 配置后刷新')];
-  if (!!e.started !== !!e.sysStarted) return ['bad', e.started ? '启动状态尚未同步，或服务心跳已过期' : '已停止，但系统仍读到开启状态'];
-  if (!e.configRevision || e.sysRevision < (e.probeRevisionStart || e.configRevision) || e.sysRevision > e.configRevision) return ['warn', '配置正在同步，请稍后刷新；持续不同步请导出诊断'];
-  return ['ok', '系统已确认当前配置（' + (e.sysChannel || 'unknown') + '），' + (e.started ? '模拟开关已同步' : '当前已停止')];
+    return ['bad', en ? `App ${e.version || '?'} / Hook ${e.sysVersion || 'old'}: reboot device after upgrade` : `应用 ${e.version || '?'} / 系统模块 ${e.sysVersion || '旧版'}：升级后请完整重启手机`];
+  if (!e.sysPrefs) return ['bad', (en ? 'System could not read valid config: ' : '系统未读到有效配置：') + (e.sysError || (en ? 'tap One-Tap Root Setup and refresh' : '请点一键 Root 配置后刷新'))];
+  if (!!e.started !== !!e.sysStarted) return ['bad', e.started ? (en ? 'Start state not synced yet, or heartbeat lease expired' : '启动状态尚未同步，或服务心跳已过期') : (en ? 'Stopped, but system still reads started=true' : '已停止，但系统仍读到开启状态')];
+  if (!e.configRevision || e.sysRevision < (e.probeRevisionStart || e.configRevision) || e.sysRevision > e.configRevision) return ['warn', en ? 'Config is syncing, refresh shortly' : '配置正在同步，请稍后刷新；持续不同步请导出诊断'];
+  return ['ok', en ? ('System confirmed config (' + (e.sysChannel || 'unknown') + '), ' + (e.started ? 'spoofing synced' : 'currently idle')) : ('系统已确认当前配置（' + (e.sysChannel || 'unknown') + '），' + (e.started ? '模拟开关已同步' : '当前已停止'))];
 }
 async function renderEnv() {
   const box = $('#envList'), hero = $('#envHero');
   if (hero) hero.classList.add('hidden');
-  box.innerHTML = '<div class="empty-state">正在检查环境…</div>';
+  box.innerHTML = '<div class="empty-state">' + esc(T('envChecking', '正在检查环境…')) + '</div>';
   let e;
-  try { e = await fetchEnvAsync(); } catch (err) { box.innerHTML = '<div class="empty-state">检查失败：' + esc(String(err)) + '</div>'; return; }
+  try { e = await fetchEnvAsync(); } catch (err) { box.innerHTML = '<div class="empty-state">Error: ' + esc(String(err)) + '</div>'; return; }
   box.innerHTML = '';
+  const binderOk = e.sysChannel === 'binder' || e.binderSynced;
   const rows = [
-    ['Root 权限', e.root ? 'ok' : 'bad', e.root ? '已获取 su' : '未获取，请授予本应用 Root'],
-    ['Xposed 模块', e.moduleActive || e.systemHook ? 'ok' : 'bad', e.moduleActive || e.systemHook ? '检测到模块响应' : '未激活，请在框架中启用并重启'],
-    ['系统模块响应', e.systemHook ? 'ok' : 'bad', e.systemHook ? '探针已响应，继续检查配置与定位下发' : '未响应，请勾选系统框架（system / android）并重启'],
+    [T('envRoot', 'Root 权限'),
+      e.root ? 'ok' : (binderOk ? 'warn' : 'bad'),
+      e.root ? T('envRootOk', '已获取 su（{0}）', e.suPath || 'su')
+        : (binderOk
+          ? T('envRootBinderWarn', '未检测到 su（APatch / KernelSU 需在管理器中显式授权）。但 Binder 免 Root 直传通道已就绪，核心全局定位与抹除模拟标记仍可正常工作。')
+          : T('envRootBad', '未获取，请在 Magisk / KernelSU / APatch 中授予本应用 Root'))],
+    [T('envModule', 'Xposed 模块'), e.moduleActive || e.systemHook ? 'ok' : 'bad', e.moduleActive || e.systemHook ? T('envModuleOk', '检测到模块响应') : T('envModuleBad', '未激活，请在框架中启用并重启')],
+    [T('envSysHook', '系统模块响应'), e.systemHook ? 'ok' : 'bad', e.systemHook ? T('envSysHookOk', '探针已响应，继续检查配置与定位下发') : T('envSysHookBad', '未响应，请勾选系统框架（system / android）并重启')],
   ];
   const diag = configDiagnosis(e);
-  rows.push(['系统配置同步', ...diag]);
-  rows.push(['Root 配置快照', e.mirrorError ? 'warn' : 'ok', e.mirrorError || '已写入版本 ' + e.mirrorRevision]);
+  rows.push([T('envSync', '系统配置同步'), ...diag]);
+  rows.push([T('envMirror', '配置同步通道'),
+    binderOk ? 'ok' : (e.mirrorError ? 'warn' : 'ok'),
+    binderOk ? T('envMirrorBinder', 'Binder 免 Root 直传已同步（版本 {0}）', e.binderRevision || e.sysRevision || 0)
+      : (e.mirrorError || T('envMirrorOk', 'Root 快照版本 {0}', e.mirrorRevision))]);
   if (e.sysProtocol === e.protocol && e.sysVersion === e.version) {
-    rows.push(['定位回调 Hook', e.liveHook ? 'ok' : 'bad', e.liveHook ? '已安装实时下发 Hook；不代表目标应用已采用坐标' : '未找到实时下发方法，请导出诊断']);
-    rows.push(['最近定位下发', e.deliveries > 0 ? 'ok' : 'warn', e.deliveries > 0 ? '本次系统启动已改写 ' + e.deliveries + ' 次；最近 ' + new Date(e.lastDelivery).toLocaleTimeString() : '尚未观察到下发，请开始模拟并在目标应用请求定位']);
+    rows.push([T('envLiveHook', '定位回调 Hook'), e.liveHook ? 'ok' : 'bad', e.liveHook ? T('envLiveHookOk', '已安装实时下发 Hook；不代表目标应用已采用坐标') : T('envLiveHookBad', '未找到实时下发方法，请导出诊断')]);
+    rows.push([T('envDeliveries', '最近定位下发'), e.deliveries > 0 ? 'ok' : 'warn', e.deliveries > 0 ? T('envDeliveriesOk', '本次系统启动已改写 {0} 次；最近 {1}', e.deliveries, new Date(e.lastDelivery).toLocaleTimeString()) : T('envDeliveriesWarn', '尚未观察到下发，请开始模拟并在目标应用请求定位')]);
   }
   const svc = e.service || {};
   if (e.started) {
@@ -1163,28 +1223,29 @@ async function renderEnv() {
       const ok = /^(12\+|legacy)$/.test(e.sysPump || svc.pumpStatus || '');
       const n = e.injected || svc.pumpInjected || 0;
       const partial = svc.pumpProviders && !/gps/.test(svc.pumpProviders) ? 'GPS 测试定位源就绪；网络定位改由系统直推' : '系统直推模式（未注册测试定位源）';
-      rows.push(['定位服务', ok ? (n > 0 ? 'ok' : 'warn') : 'bad',
+      rows.push([T('envService', '定位服务'), ok ? (n > 0 ? 'ok' : 'warn') : 'bad',
         ok ? (partial + '：已向应用直推 ' + n + ' 次' + (n > 0 ? '；最近 ' + new Date(e.lastInject || svc.pumpLast).toLocaleTimeString() : '，等待目标应用请求定位'))
            : '系统直推不可用（系统模块 ' + (e.sysPump || '未响应') + '），请升级模块并重启手机']);
     } else {
-      rows.push(['定位服务', svc.running ? 'ok' : 'bad', svc.running ? `GPS ${svc.gpsReady ? '就绪' : '未就绪'} / 网络 ${svc.networkReady ? '就绪' : '未就绪'}` : '服务未运行，请重新开始模拟']);
+      rows.push([T('envService', '定位服务'), svc.running ? 'ok' : 'bad', svc.running ? T('envServiceReady', 'GPS {0} / 网络 {1}', svc.gpsReady ? T('envReadyWord', '就绪') : T('envNotReadyWord', '未就绪'), svc.networkReady ? T('envReadyWord', '就绪') : T('envNotReadyWord', '未就绪')) : T('envServiceOff', '服务未运行，请重新开始模拟')]);
     }
   }
   if (e.sysProtocol === e.protocol && e.sysVersion === e.version && e.sysWifi !== undefined) {
     const wifiOk = e.sysWifi === 'ok', connOk = e.sysConn === 'ok' || (e.sysSdk && e.sysSdk < 30), cellOk = e.sysCellGate > 0 || (e.sysSdk && e.sysSdk < 29);
-    const parts = ['WiFi 扫描 ' + (wifiOk ? '✓' : e.sysWifi || '?'), '已连接 WiFi ' + (connOk ? '✓' : e.sysConn || '?'), '基站 ' + (cellOk ? '✓' : '未挂钩')];
-    rows.push(['WiFi / 基站屏蔽', wifiOk && connOk && cellOk ? 'ok' : 'warn',
-      parts.join(' · ') + (wifiOk && connOk && cellOk ? '（需勾选「电话」作用域才对基站生效）' : '；未就绪项请升级模块后完整重启，并确认作用域包含系统框架与电话')]);
+    const parts = ['WiFi ' + (wifiOk ? '✓' : e.sysWifi || '?'), 'Conn ' + (connOk ? '✓' : e.sysConn || '?'), 'Cell ' + (cellOk ? '✓' : '✕')];
+    rows.push([T('envBlock', 'WiFi / 基站屏蔽'), wifiOk && connOk && cellOk ? 'ok' : 'warn', parts.join(' · ')]);
   }
-  rows.push(['模拟位置权限', (e.mockAllowed || e.mockGrant) ? 'ok' : 'bad',
-    e.mockAllowed ? '已授予' : (e.mockGrant ? '已由系统框架放行（无需在开发者选项手动选择）' : '未授予（点下方一键配置）')]);
-  rows.push(['悬浮窗权限', e.overlay ? 'ok' : 'warn', e.overlay ? '已授予（摇杆可用）' : '未授予，摇杆不可用']);
+  rows.push([T('envMockPerm', '模拟位置权限'), (e.mockAllowed || e.mockGrant) ? 'ok' : 'bad',
+    e.mockAllowed ? T('envMockAllowed', '已授予') : (e.mockGrant ? T('envMockFramework', '已由系统框架放行（无需在开发者选项手动选择）') : T('envMockBad', '未授予（点下方一键配置）'))]);
+  rows.push([T('envBattery', '后台保活（电池优化）'), e.batteryIgnored ? 'ok' : 'warn',
+    e.batteryIgnored ? T('envBatteryOk', '已忽略电池优化（配合唤醒锁防后台冻结掉线）') : T('envBatteryWarn', '未加入电池白名单：部分国产 ROM 会在切后台 10~15 秒后冻结进程导致定位掉落，点下方「忽略电池优化」开启')]);
+  rows.push([T('envOverlay', '悬浮窗权限'), e.overlay ? 'ok' : 'warn', e.overlay ? T('envOverlayOk', '已授予（摇杆可用）') : T('envOverlayWarn', '未授予，摇杆不可用')]);
 
   if (hero) {
     const badCount = rows.filter(r => r[1] === 'bad').length;
     const warnCount = rows.filter(r => r[1] === 'warn').length;
     const hState = badCount > 0 ? 'bad' : warnCount > 0 ? 'warn' : 'ok';
-    const hTitle = hState === 'ok' ? '环境全部就绪' : hState === 'warn' ? '环境基本可用（有 ' + warnCount + ' 项提示）' : '环境未就绪（' + badCount + ' 项异常）';
+    const hTitle = hState === 'ok' ? T('envHeroOk', '环境全部就绪') : hState === 'warn' ? T('envHeroWarn', '环境基本可用（有 {0} 项提示）', warnCount) : T('envHeroBad', '环境未就绪（{0} 项异常）', badCount);
     const hSym = hState === 'ok' ? '✓' : hState === 'warn' ? '!' : '✕';
     hero.className = 'env-hero ' + hState;
     hero.innerHTML = '<span class="eh-badge">' + hSym + '</span><div><div class="eh-title">' + esc(hTitle) + '</div><div class="eh-sub">' + esc(diag[1]) + '</div></div>';
@@ -1192,8 +1253,8 @@ async function renderEnv() {
 
   rows.forEach(([name, state, desc]) => box.appendChild(envItem(name, state, desc)));
   const dev = el('div', 'card muted small');
-  dev.textContent = `${e.device} · SDK ${e.sdk}\nApp ${e.version || '?'} / Hook ${e.sysVersion || 'unknown'}\n配置 ${e.configRevision || 0} / 系统 ${e.sysRevision || 0}`
-    + (e.scope ? '\n作用域: ' + e.scope.replace(/\s+/g, ' ') : '') + (e.sysHooks ? '\n系统 Hook: ' + e.sysHooks : '');
+  dev.textContent = `${e.device} · SDK ${e.sdk}\nApp ${e.version || '?'} / Hook ${e.sysVersion || 'unknown'}\nRev ${e.configRevision || 0} / Sys ${e.sysRevision || 0} (${e.sysChannel || 'none'})`
+    + (e.scope ? '\nScope: ' + e.scope.replace(/\s+/g, ' ') : '') + (e.sysHooks ? '\nHooks: ' + e.sysHooks : '');
   dev.style.whiteSpace = 'pre-wrap'; box.appendChild(dev);
   for (const text of [friendlyMockError(e.mockError), svc.providerNote]) if (text) { const m = el('div', 'card small'); m.textContent = text; box.appendChild(m); }
   updateDrawerStatus(e);
@@ -1383,6 +1444,7 @@ function bind() {
     toast('诊断已复制，可发给开发者');
   };
   $('#envRefresh').onclick = renderEnv;
+  $('#envBattery').onclick = () => { if (N.requestIgnoreBattery) N.requestIgnoreBattery(); else toast('请在系统设置中允许任意门后台运行'); };
   $('#envSetup').onclick = async () => {
     toast('正在执行 Root 配置…');
     let text;
@@ -1443,6 +1505,8 @@ async function locateReal() {
 
 /* ==== boot ==== */
 async function boot() {
+  const langPref = await getApp('lang', 'auto');
+  if (window.I18N) window.I18N.setLang(langPref);
   S.layer = await getApp('map_layer', 'amap');
   S.crs = await getApp('input_crs', 'wgs84');
   S.searchSrc = await getApp('search_src', 'auto');
@@ -1453,7 +1517,7 @@ async function boot() {
   initSheetDrag();
   try {
     const st = JSON.parse(await N.getState());
-    S.version = st.version || '1.4.5'; $('#verText').textContent = S.version;
+    S.version = st.version || '1.5.0'; $('#verText').textContent = S.version;
     const c = st.config || {};
     const lat = parseFloat(c.lat), lng = parseFloat(c.lng);
     if (isFinite(lat) && isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
@@ -1464,7 +1528,7 @@ async function boot() {
         S.name = S.hist[0].name || '';
         S.addr = S.hist[0].addr || '';
       } else {
-        S.name = '上次位置';
+        S.name = T('toastRestoredPos', '上次位置');
       }
     }
   } catch (e) {}

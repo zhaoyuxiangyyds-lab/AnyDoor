@@ -20,6 +20,7 @@ final class SpoofState {
     private final boolean systemProcess;
     private final String clientPackage;
     private boolean refreshing;
+    private volatile ConfigSnapshot directSnapshot;
     private volatile ConfigSnapshot snapshot;
     private volatile String source = "none", error = "尚未读取";
     SpoofState() { this(true); }
@@ -30,6 +31,28 @@ final class SpoofState {
                 && ("com.android.phone".equals(clientPackage) || "com.android.bluetooth".equals(clientPackage) || rawBool(Keys.APP_HOOK, true)));
     }
 
+    /**
+     * Accept a snapshot pushed directly from our app over authenticated Binder IPC
+     * (LocationManager.sendExtraCommand). Works even when root/su is unavailable (e.g. APatch/KSU).
+     */
+    synchronized boolean acceptDirect(String json) {
+        if (json == null || json.length() > 262144) return false;
+        try {
+            ConfigSnapshot cand = parse(json);
+            if (cand == null || cand.revision < newestRevision) return false;
+            directSnapshot = cand;
+            newestRevision = cand.revision;
+            snapshot = cand;
+            source = "binder";
+            error = "";
+            lastReload = SystemClock.elapsedRealtime();
+            return true;
+        } catch (Exception e) {
+            error = "binder: " + e.getClass().getSimpleName();
+            return false;
+        }
+    }
+
     synchronized void refresh() {
         long now = SystemClock.elapsedRealtime();
         if (refreshing || now - lastReload < 300) return;
@@ -38,6 +61,12 @@ final class SpoofState {
             ConfigSnapshot best = null;
             String channel = "none";
             error = "";
+            // Start with any authenticated Binder-pushed snapshot (always valid in system_server).
+            ConfigSnapshot direct = directSnapshot;
+            if (direct != null) {
+                best = direct;
+                channel = "binder";
+            }
             // Ordinary scoped processes use the system's selected snapshot. This works even when
             // SELinux denies access to both the app's private XML and /data/system.
             if (!systemProcess) {
@@ -59,10 +88,10 @@ final class SpoofState {
                     lastOpen = now; prefs = new XSharedPreferences(Keys.PKG, Keys.CONFIG);
                 }
                 if (prefs != null) {
-                    prefs.reload(); best = ConfigSnapshot.from(prefs.getAll());
-                    if (best != null) channel = "prefs";
+                    prefs.reload(); ConfigSnapshot p = ConfigSnapshot.from(prefs.getAll());
+                    if (p != null && (best == null || p.revision > best.revision)) { best = p; channel = "prefs"; }
                 }
-            } catch (Throwable t) { prefs = null; error = "prefs: " + t.getClass().getSimpleName(); }
+            } catch (Throwable t) { prefs = null; if (best == null) error = "prefs: " + t.getClass().getSimpleName(); }
             // Independent of XSharedPreferences success. Bounded read, no mtime-only cache, writer renames atomically.
             try (InputStream in = new FileInputStream(Config.MIRROR_PATH)) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream(); byte[] buf = new byte[4096]; int n;
@@ -71,7 +100,9 @@ final class SpoofState {
                     bytes.write(buf, 0, n);
                 }
                 ConfigSnapshot root = parse(new String(bytes.toByteArray(), "UTF-8"));
-                if (root != null && (best == null || root.revision >= best.revision)) { best = root; channel = "root"; }
+                if (root != null && (best == null || root.revision > best.revision || (root.revision == best.revision && !"binder".equals(channel)))) {
+                    best = root; channel = "root";
+                }
             } catch (Exception e) { if (best == null) error = "root: " + e.getClass().getSimpleName(); }
             accept(best, channel);
         } finally { refreshing = false; }

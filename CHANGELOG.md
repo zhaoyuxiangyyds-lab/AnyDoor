@@ -1,5 +1,24 @@
 # 更新记录
 
+## 1.5.0 — 2026-12-24（根治后台掉线、免 Root Binder 同步、小白条完全沉浸、英文界面）
+
+集中响应社区 Issue（#6 / #8 / #11 与 Android 17 / APatch 反馈）：
+
+### 修复：切后台 10 秒定位就掉 / 必须挂小窗才稳（#6、#11）
+- **后台防冻结与保活**：`SpoofService` 运行期间持有 `PARTIAL_WAKE_LOCK` 唤醒锁，心跳租约 `LEASE_MS` 从 15 秒放宽至 120 秒，并且 3 秒心跳改走内存 Binder 直传（不再每 3 秒拉起 `su` 子进程，彻底避免触发国产 ROM 墓碑冻结）。
+- **一键忽略电池优化**：新增 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` 权限，设置页与环境检查页均提供一键「忽略电池优化」，「一键 Root 配置」自动写入 `deviceidle whitelist`。
+- **目标应用自动/一键重启**：设置页新增「开始模拟时自动重启目标应用」开关与应用多选器（可勾选微信/钉钉等，通过 `am force-stop` 清掉定位 SDK 缓存，解决冷/热缓存拉回真实位置）。
+
+### 修复：APatch / KernelSU / Android 17 上 `su: error=2` 且被识别为模拟位置
+- **免 Root Binder 直传配置通道**：`SystemHooks` 新增 `LocationManagerService.sendExtraCommand` 挂钩（严格按 `PackageManager.getPackagesForUid` 校验调用方 UID 必须为任意门自身），应用可直接把配置快照 0 延迟送入 `system_server` 内存。**即便未授予 Root / APatch 隐藏了 `su`，系统依然实时同步配置并抹除 `isMock` 标记**。
+- **扩展 `su` 路径探测**：`RootShell` 自动探测 `/system/bin/su`、`/data/adb/ap/bin/su`（APatch）、`/data/adb/ksu/bin/su`（KernelSU）等常见路径，环境检查在 Binder 已就绪时对未授权 Root 给出温和提示。
+
+### 新增：底部「小白条」完全透明沉浸（#8）
+- `MainActivity` 启用 `SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION`、透明导航栏及 Android 10+ `setNavigationBarContrastEnforced(false)` + 刘海短边适配，底部卡片与页面背景自然延伸至小白条后方。
+
+### 新增：中 / 英文双语界面（English UI）
+- 新增 `i18n.js`，设置 → 外观与语言支持 **跟随系统 / 简体中文 / English** 实时切换，覆盖主界面、抽屉、路线模拟、隐私加固、设置与环境检查诊断。
+
 ## 1.4.5 — 2026-12-24（全面稳定性修复、布局美化与操作体验升级）
 
 ### 稳定性与性能

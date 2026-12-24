@@ -45,5 +45,21 @@ check(bridgeJava.includes('public void checkEnvAsync(') && bridgeJava.includes('
 check(!bridgeJava.includes('Thread.sleep(100)'), 'JsBridge no longer sleep-polls for SpoofService startup');
 check(serviceJava.includes('ACTION_START_ROUTE') && serviceJava.includes('ACTION_STEP_BURST'), 'SpoofService accepts direct route/step start intents');
 check(serviceJava.includes('private final Object stateLock'), 'SpoofService guards shared route/position state');
+check(serviceJava.includes('PARTIAL_WAKE_LOCK'), 'SpoofService holds partial wake lock while spoofing');
+check(bridgeJava.includes('public void forceStopAppsAsync(') && bridgeJava.includes('requestIgnoreBattery'), 'JsBridge supports target app force-stop and battery whitelist');
+
+// 4. Verify gesture bar immersion, Binder sync, APatch su paths, and English i18n
+const mainAct = fs.readFileSync(path.join(root, 'app/src/main/java/io/github/zhaoyuxiangyyds_lab/anydoor/MainActivity.java'), 'utf8');
+const sysHooks = fs.readFileSync(path.join(root, 'app/src/main/java/io/github/zhaoyuxiangyyds_lab/anydoor/xposed/SystemHooks.java'), 'utf8');
+const rootShell = fs.readFileSync(path.join(root, 'app/src/main/java/io/github/zhaoyuxiangyyds_lab/anydoor/RootShell.java'), 'utf8');
+const i18nJs = fs.readFileSync(path.join(root, 'app/src/main/assets/web/i18n.js'), 'utf8');
+check(mainAct.includes('SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION') && mainAct.includes('setNavigationBarContrastEnforced(false)'), 'MainActivity immerses bottom gesture pill');
+check(sysHooks.includes('sendExtraCommand') && sysHooks.includes('isOwnAppUid'), 'SystemHooks provides UID-verified Binder config push');
+check(rootShell.includes('/data/adb/ap/bin/su') && rootShell.includes('/data/adb/ksu/bin/su'), 'RootShell probes APatch and KernelSU su paths');
+const iCtx = { window: {}, navigator: { language: 'en-US' } };
+vm.createContext(iCtx);
+vm.runInContext(i18nJs, iCtx);
+check(iCtx.window.I18N.setLang('auto') === 'en' && iCtx.window.I18N.t('btnStart', '开始模拟') === 'Start Spoofing', 'i18n resolves English automatically on non-zh locales');
+check(iCtx.window.I18N.setLang('zh') === 'zh' && iCtx.window.I18N.t('btnStart', '开始模拟') === '开始模拟', 'i18n switches cleanly back to Chinese');
 
 console.log('frontend-ux: ' + count + ' assertions passed');

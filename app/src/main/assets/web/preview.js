@@ -4,10 +4,10 @@
 if (!window.Native) {
   const store = {
     config: { started: false, lat: '39.908722', lng: '116.397499', alt: '50', acc: '8', jitter: '3', interval: '1000', wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, exempt: '' },
-    app: { map_layer: 'amap', input_crs: 'wgs84', search_src: 'auto', theme: 'auto', amap_key: 'preview_demo_key_0000000000000000' },
+    app: { map_layer: 'amap', input_crs: 'wgs84', search_src: 'auto', theme: 'auto', lang: 'auto', amap_key: 'preview_demo_key_0000000000000000', restart_apps: '', auto_restart: 'false' },
   };
   let running = false, curLat = 39.908722, curLng = 116.397499, route = null, routeStart = 0, steps = 1234, burst = 0;
-  const cb = (id, obj) => setTimeout(() => window.__cb(id, obj), 180 + Math.random() * 180);
+  const cb = (id, obj) => setTimeout(() => window.__cb(id, obj), 160 + Math.random() * 160);
   const demo = [
     { name: '天安门广场', addr: '北京市东城区东长安街', lat: 39.905607, lng: 116.391300 },
     { name: '故宫博物院', addr: '北京市东城区景山前街4号', lat: 39.917530, lng: 116.397077 },
@@ -16,12 +16,14 @@ if (!window.Native) {
     { name: '西湖', addr: '浙江省杭州市西湖区龙井路1号', lat: 30.242700, lng: 120.150000 },
   ];
   const envObj = () => ({
-    version: '1.4.5', protocol: 1, sysVersion: '1.4.5', sysProtocol: 1,
+    version: '1.5.0', protocol: 1, sysVersion: '1.5.0', sysProtocol: 1,
     configRevision: 1, sysRevision: 1, mirrorRevision: 1, mirrorError: '',
+    binderSynced: true, binderRevision: 1, sysSyncHook: true,
+    batteryIgnored: true, suPath: '/system/bin/su',
     liveHook: true, deliveries: running ? 12 : 0, lastDelivery: Date.now() - 1500,
-    moduleActive: true, systemHook: true, sysPrefs: true, sysChannel: 'prefs',
+    moduleActive: true, systemHook: true, sysPrefs: true, sysChannel: 'binder',
     sysStarted: running, started: running, mockGrant: true,
-    sysHooks: 'last=1 deliver=0 report=1 accept=2 mock=4 wifi=ok conn=ok cellgate=2 pump=12+',
+    sysHooks: 'last=1 deliver=0 report=1 accept=2 mock=4 sync=1 wifi=ok conn=ok cellgate=2 pump=12+',
     sysPump: '12+', injected: 0, lastInject: 0, sysWifi: 'ok', sysConn: 'ok', sysCellGate: 2, sysSdk: 34,
     root: true, mockAllowed: true, overlay: true, vectorCli: true, moduleEnabled: true,
     scope: 'android/0 com.android.phone/0 com.android.bluetooth/0',
@@ -29,18 +31,23 @@ if (!window.Native) {
     service: { running, gpsReady: running, networkReady: running },
   });
   window.__mockNative = window.Native = {
-    getState: () => JSON.stringify({ config: store.config, started: running, version: '1.4.5',
+    getState: () => JSON.stringify({ config: store.config, started: running, version: '1.5.0',
       service: running ? { running: true, lat: +store.config.lat, lng: +store.config.lng, curLat, curLng, speed: route ? route.speed : 0, bearing: 0, routeActive: !!route, paused: false, steps: Math.floor(steps), burstLeft: burst, routeDone: route ? Math.min(route.total, (Date.now() - routeStart) / 1000 * route.speed) : 0, routeTotal: route ? route.total : 0, joystick: false, providers: true, mockError: '' } : { running: false } }),
     checkEnv: () => JSON.stringify(envObj()),
     checkEnvAsync: (id) => cb(id, envObj()),
-    diagnosticReport: () => JSON.stringify({ preview: true, version: '1.4.5' }),
-    diagnosticReportAsync: (id) => cb(id, { ok: true, report: JSON.stringify({ preview: true, version: '1.4.5' }, null, 2) }),
-    rootSetup: () => '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已请求启用模块\n✓ 配置快照已写入',
-    rootSetupAsync: (id) => cb(id, { ok: true, text: '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已请求启用模块\n✓ 配置快照已写入' }),
+    diagnosticReport: () => JSON.stringify({ preview: true, version: '1.5.0' }),
+    diagnosticReportAsync: (id) => cb(id, { ok: true, report: JSON.stringify({ preview: true, version: '1.5.0' }, null, 2) }),
+    rootSetup: () => '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已加入电池优化白名单\n✓ 配置快照已同步',
+    rootSetupAsync: (id) => cb(id, { ok: true, text: '✓ 已授予模拟位置权限\n✓ 已授予悬浮窗权限\n✓ 已加入电池优化白名单\n✓ 配置快照已同步' }),
+    requestIgnoreBattery: () => {},
+    forceStopAppsAsync: (id, csv) => {
+      const n = String(csv || '').split(',').map(s => s.trim()).filter(Boolean).length;
+      cb(id, { ok: true, count: n, error: '' });
+    },
     listAppsAsync: (id) => cb(id, { ok: true, items: [
-      { pkg: 'com.autonavi.minimap', name: '高德地图', sys: false },
       { pkg: 'com.tencent.mm', name: '微信', sys: false },
       { pkg: 'com.alibaba.android.rimet', name: '钉钉', sys: false },
+      { pkg: 'com.autonavi.minimap', name: '高德地图', sys: false },
       { pkg: 'com.baidu.BaiduMap', name: '百度地图', sys: false },
     ] }),
     reboot: () => alert('reboot (preview)'),
@@ -80,7 +87,7 @@ if (!window.Native) {
     saveDonateQr: () => alert('保存到相册需要在真机上使用（预览模式）'),
     getLogs: () => '[]',
     frameworkLog: () => '(preview) no framework log',
-    frameworkLogAsync: (id) => cb(id, { ok: true, log: '[preview] AnyDoor 1.4.5 system hooks ready' }),
+    frameworkLogAsync: (id) => cb(id, { ok: true, log: '[preview] AnyDoor 1.5.0 system hooks + binder sync ready' }),
   };
   window.Native.search = (id, q) => {
     const items = demo.filter(d => d.name.includes(q) || d.addr.includes(q));

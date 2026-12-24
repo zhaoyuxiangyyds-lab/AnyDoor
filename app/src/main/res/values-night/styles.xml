@@ -4,8 +4,8 @@
         <item name="android:windowBackground">#15161C</item>
         <item name="android:colorPrimary">#FF4D8D</item>
         <item name="android:colorAccent">#FF4D8D</item>
-        <item name="android:statusBarColor">#15161C</item>
-        <item name="android:navigationBarColor">#15161C</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

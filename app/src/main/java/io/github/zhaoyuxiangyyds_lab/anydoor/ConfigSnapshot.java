@@ -6,7 +6,8 @@ import java.util.*;
 public final class ConfigSnapshot {
     public static final String REVISION = "_revision", SCHEMA = "_schema", WALL = "_wall", ELAPSED = "_elapsed";
     public static final int PROTOCOL = 1;
-    public static final long LEASE_MS = 15000;
+    /** 2-minute lease tolerates OEM background throttling/Doze while still expiring after a real crash. */
+    public static final long LEASE_MS = 120000;
     public final Map<String, String> values;
     public final long revision;
     private ConfigSnapshot(Map<String, String> values, long revision) {

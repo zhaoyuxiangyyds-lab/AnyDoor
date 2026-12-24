@@ -13,7 +13,7 @@ public class StateTest {
         m.put("_wall",System.currentTimeMillis());m.put("_elapsed",SystemClock.tick);
         m.put("started",started);m.put("lat",lat);m.put("lng","121");return m;
     }
-    static void reset()throws Exception{Files.deleteIfExists(mirror);XSharedPreferences.fail=false;XSharedPreferences.failRead=false;XSharedPreferences.values.clear();SystemClock.tick+=20000;}
+    static void reset()throws Exception{Files.deleteIfExists(mirror);XSharedPreferences.fail=false;XSharedPreferences.failRead=false;XSharedPreferences.values.clear();SystemClock.tick+=io.github.zhaoyuxiangyyds_lab.anydoor.ConfigSnapshot.LEASE_MS+5000;}
     static void tick(){SystemClock.tick+=1000;}
     static void write(Map<String,Object> v)throws Exception{Files.write(mirror,new JSONObject(v).toString().getBytes("UTF-8"));}
     public static void main(String[] args)throws Exception{
@@ -31,7 +31,14 @@ public class StateTest {
         tick();write(values(2,true,"22"));Files.setLastModifiedTime(mirror,mt);check(st.num("lat",0)==22,"equal mtime does not hide changes");
         tick();write(values(1,true,"11"));check(!st.configReadable(),"reject version rollback");
         reset();write(values(1,true,"11"));st=new SpoofState();check(st.started(),"lease starts active");
-        SystemClock.tick+=16000;check(!st.started(),"readable stale file cannot renew lease");
+        SystemClock.tick+=io.github.zhaoyuxiangyyds_lab.anydoor.ConfigSnapshot.LEASE_MS+1000;check(!st.started(),"readable stale file cannot renew lease");
+        // Rootless authenticated Binder direct push works even when XSharedPreferences fails and mirror file is absent
+        reset();XSharedPreferences.fail=true;st=new SpoofState();
+        check(st.acceptDirect(new JSONObject(values(5,true,"31.23")).toString()),"binder direct push accepted without root or prefs");
+        check(st.started()&&st.channel().equals("binder")&&Math.abs(st.num("lat",0)-31.23)<1e-6,"binder channel stays active without root mirror");
+        tick();check(st.started()&&st.channel().equals("binder"),"refresh preserves valid binder snapshot when root mirror absent");
+        check(!st.acceptDirect(new JSONObject(values(4,false,"10")).toString()),"binder direct push rejects version rollback");
+        check(st.acceptDirect(new JSONObject(values(6,false,"31.23")).toString())&&!st.started(),"binder stop snapshot deactivates immediately");
         reset();Files.write(mirror,"{broken".getBytes("UTF-8"));st=new SpoofState();check(!st.started()&&!st.configReadable(),"truncated JSON does not activate");
         tick();write(values(1,true,"33"));check(st.started(),"recovers when valid mirror appears");
         reset();XSharedPreferences.fail=true;st=new SpoofState();check(!st.started(),"no source means stopped");

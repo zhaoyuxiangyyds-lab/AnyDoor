@@ -12,29 +12,29 @@
 
 <!-- top bar -->
 <div class="topbar">
-  <button class="iconbtn glass" id="btnMenu" aria-label="菜单">
+  <button class="iconbtn glass" id="btnMenu" aria-label="Menu">
     <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
   </button>
   <div class="search glass" id="searchBox">
     <svg class="search-ico" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-    <input id="q" type="search" placeholder="搜索地点 / 粘贴坐标" autocomplete="off" enterkeyhint="search">
-    <button class="clear" id="btnClear" aria-label="清除"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <input id="q" type="search" data-i18n-ph="searchPh" placeholder="搜索地点 / 粘贴坐标" autocomplete="off" enterkeyhint="search">
+    <button class="clear" id="btnClear" aria-label="Clear"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
 </div>
 <div class="results" id="results"></div>
 
 <!-- status pills -->
 <div class="pill-bar">
-  <button class="pill glass" id="pill" title="点击定位到当前模拟点或查看环境">
+  <button class="pill glass" id="pill">
     <span class="dot"></span><span id="pillText">未开始</span>
   </button>
-  <button class="pill glass lock-pill hidden" id="btnLock" title="锁定位置防止误触地图瞬移">
+  <button class="pill glass lock-pill hidden" id="btnLock">
     <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
     <span id="lockText">防误触</span>
   </button>
 </div>
 
-<!-- contextual map mode banner (manual route add / endpoint pick / route preview) -->
+<!-- contextual map mode banner -->
 <div class="map-banner glass hidden" id="mapBanner">
   <span class="mb-text" id="mapBannerText">点击地图选点</span>
   <div class="mb-actions" id="mapBannerActs"></div>
@@ -50,15 +50,15 @@
 
 <!-- layer picker -->
 <div class="popover glass hidden" id="layerPop">
-  <div class="popover-title">地图源</div>
-  <button class="opt" data-layer="amap">高德 · 标准</button>
-  <button class="opt" data-layer="amapSat">高德 · 卫星</button>
-  <button class="opt" data-layer="osm">OpenStreetMap</button>
+  <div class="popover-title" data-i18n="layerTitle">地图源</div>
+  <button class="opt" data-layer="amap" data-i18n="layerAmap">高德 · 标准</button>
+  <button class="opt" data-layer="amapSat" data-i18n="layerAmapSat">高德 · 卫星</button>
+  <button class="opt" data-layer="osm" data-i18n="layerOsm">OpenStreetMap</button>
 </div>
 
 <!-- d-pad -->
 <div class="dpad glass hidden" id="dpad">
-  <div class="dpad-head"><span>方向微调</span><button class="mini" id="dpadClose">×</button></div>
+  <div class="dpad-head"><span data-i18n="dpadTitle">方向微调</span><button class="mini" id="dpadClose">×</button></div>
   <div class="dpad-grid">
     <button data-d="315">↖</button><button data-d="0">↑</button><button data-d="45">↗</button>
     <button data-d="270">←</button><span class="dpad-c" id="dpadStep">5m</span><button data-d="90">→</button>
@@ -78,14 +78,14 @@
     <div class="sheet-handle"></div>
     <div class="sheet-head">
       <div class="sheet-text">
-        <div class="sheet-title" id="tName">点击地图选择位置</div>
-        <div class="sheet-sub" id="tAddr">拖动大头针微调，或在上方搜索 / 粘贴坐标</div>
+        <div class="sheet-title" id="tName" data-i18n="sheetPickTitle">点击地图选择位置</div>
+        <div class="sheet-sub" id="tAddr" data-i18n="sheetPickSub">拖动大头针微调，或在上方搜索 / 粘贴坐标</div>
       </div>
       <button class="iconbtn ghost" id="btnFav" title="收藏"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg></button>
     </div>
   </div>
   <div class="coords" id="coords">
-    <button class="coord" id="coordBtn" title="点击切换坐标系">
+    <button class="coord" id="coordBtn">
       <span class="crs" id="crsLabel">WGS84</span>
       <span class="coord-val" id="coordText">--</span>
       <span class="crs-swap">⇄</span>
@@ -94,9 +94,9 @@
   </div>
   <div class="route-bar hidden" id="routeBar">
     <div class="route-info"><span id="routeText">路线模拟中</span><div class="bar"><i id="routeProg"></i></div></div>
-    <button class="mini" id="routeStop">停止</button>
+    <button class="mini" id="routeStop" data-i18n="btnStopMini">停止</button>
   </div>
-  <button class="go" id="btnGo"><span class="go-ico"></span><span id="goText">开始模拟</span></button>
+  <button class="go" id="btnGo"><span class="go-ico"></span><span id="goText" data-i18n="btnStart">开始模拟</span></button>
 </div>
 
 <!-- drawer -->
@@ -104,177 +104,172 @@
 <nav class="drawer" id="drawer">
   <div class="drawer-brand">
     <div class="logo"></div>
-    <div><div class="brand">任意门</div><div class="brand-sub">全局位置模拟 · <span id="verText">1.4.5</span></div></div>
+    <div><div class="brand" data-i18n="appName">任意门</div><div class="brand-sub"><span data-i18n="appSub">全局位置模拟 · </span><span id="verText">1.5.0</span></div></div>
   </div>
-  <button class="drawer-status" id="drawerStatus">检查环境中…</button>
-  <button class="nav" data-page="favorites"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg>收藏夹</button>
-  <button class="nav" data-page="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>历史记录</button>
-  <button class="nav" data-page="route"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a4 4 0 0 0 0-8H11a4 4 0 0 1 0-8h5"/></svg>路线模拟</button>
-  <button class="nav" data-page="privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.5"/></svg>隐私加固</button>
-  <button class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>设置</button>
-  <button class="nav" data-page="env"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>环境检查</button>
-  <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>关于与用法</button>
-  <button class="nav donate" id="drawerDonate"><svg viewBox="0 0 24 24"><path d="M4 8h13v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V8z"/><path d="M17 9h2.5a2 2 0 0 1 0 4H17"/><path d="M7 2.5v2M10 2.5v2M13 2.5v2"/></svg>赞赏支持 ☕</button>
+  <button class="drawer-status" id="drawerStatus" data-i18n="checkingEnv">检查环境中…</button>
+  <button class="nav" data-page="favorites"><svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1.1 5.9L12 16.9l-5.3 2.8 1.1-5.9L3.5 9.7l5.9-.8z"/></svg><span data-i18n="navFav">收藏夹</span></button>
+  <button class="nav" data-page="history"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg><span data-i18n="navHist">历史记录</span></button>
+  <button class="nav" data-page="route"><svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h5a4 4 0 0 0 0-8H11a4 4 0 0 1 0-8h5"/></svg><span data-i18n="navRoute">路线模拟</span></button>
+  <button class="nav" data-page="privacy"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.5"/></svg><span data-i18n="navPrivacy">隐私加固</span></button>
+  <button class="nav" data-page="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span data-i18n="navSettings">设置</span></button>
+  <button class="nav" data-page="env"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg><span data-i18n="navEnv">环境检查</span></button>
+  <button class="nav" data-page="about"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span data-i18n="navAbout">关于与用法</span></button>
+  <button class="nav donate" id="drawerDonate"><svg viewBox="0 0 24 24"><path d="M4 8h13v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V8z"/><path d="M17 9h2.5a2 2 0 0 1 0 4H17"/><path d="M7 2.5v2M10 2.5v2M13 2.5v2"/></svg><span data-i18n="navDonate">赞赏支持 ☕</span></button>
 </nav>
 
 <!-- pages -->
 <section class="page" id="page-favorites">
-  <header><button class="back" data-back></button><h2>收藏夹</h2><button class="text" id="favAdd">＋ 当前位置</button></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navFav">收藏夹</h2><button class="text" id="favAdd" data-i18n="addCurrent">＋ 当前位置</button></header>
   <div class="page-body">
-    <div class="toolbar"><button class="chip" id="favImport">从剪贴板导入</button><button class="chip" id="favExport">导出到剪贴板</button></div>
+    <div class="toolbar"><button class="chip" id="favImport" data-i18n="importClip">从剪贴板导入</button><button class="chip" id="favExport" data-i18n="exportClip">导出到剪贴板</button></div>
     <div class="list" id="favList"></div>
   </div>
 </section>
 
 <section class="page" id="page-history">
-  <header><button class="back" data-back></button><h2>历史记录</h2><button class="text" id="histClear">清空</button></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navHist">历史记录</h2><button class="text" id="histClear" data-i18n="clear">清空</button></header>
   <div class="page-body"><div class="list" id="histList"></div></div>
 </section>
 
 <section class="page" id="page-route">
-  <header><button class="back" data-back></button><h2>路线模拟</h2><button class="text" id="routeSave">保存路线</button></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navRoute">路线模拟</h2><button class="text" id="routeSave" data-i18n="saveRoute">保存路线</button></header>
   <div class="page-body">
-    <div class="seg" id="routeTabs"><button class="on" data-tab="plan">起点 → 终点</button><button data-tab="manual">手动路径点</button></div>
+    <div class="seg" id="routeTabs"><button class="on" data-tab="plan" data-i18n="tabPlan">起点 → 终点</button><button data-tab="manual" data-i18n="tabManual">手动路径点</button></div>
 
     <div id="routePlan">
       <div class="card">
         <div class="card-title">
-          <span>起点与终点</span>
-          <button class="mini" id="epSwapBtn" title="互换起点与终点">⇅ 互换</button>
+          <span data-i18n="endpointsTitle">起点与终点</span>
+          <button class="mini" id="epSwapBtn" data-i18n="swapBtn">⇅ 互换</button>
         </div>
-        <div class="ep"><span class="ep-dot start"></span><span class="ep-text" id="epStartText">当前模拟位置</span><button class="mini" id="epStartBtn">更改</button></div>
-        <div class="ep"><span class="ep-dot end"></span><span class="ep-text" id="epEndText">未设置终点</span><button class="mini" id="epEndBtn">选择</button></div>
+        <div class="ep"><span class="ep-dot start"></span><span class="ep-text" id="epStartText" data-i18n="epStartDefault">当前模拟位置</span><button class="mini" id="epStartBtn" data-i18n="change">更改</button></div>
+        <div class="ep"><span class="ep-dot end"></span><span class="ep-text" id="epEndText" data-i18n="epEndEmpty">未设置终点</span><button class="mini" id="epEndBtn" data-i18n="choose">选择</button></div>
         <div id="viaList"></div>
-        <div class="ep via-add"><span class="ep-dot via"></span><span class="ep-text muted small">途经点（可选）：让路线必须经过某条路或某个地方</span><button class="mini" id="viaAddBtn">添加</button></div>
+        <div class="ep via-add"><span class="ep-dot via"></span><span class="ep-text muted small" data-i18n="viaHint">途经点（可选）：让路线必须经过某条路或某个地方</span><button class="mini" id="viaAddBtn" data-i18n="add">添加</button></div>
         <div class="toolbar" id="modeChips">
-          <button class="chip on" data-mode="walking">🚶 步行</button><button class="chip" data-mode="running">🏃 跑步</button>
-          <button class="chip" data-mode="bicycling">🚲 骑行</button><button class="chip" data-mode="driving">🚗 驾车</button>
+          <button class="chip on" data-mode="walking" data-i18n="modeWalk">🚶 步行</button><button class="chip" data-mode="running" data-i18n="modeRun">🏃 跑步</button>
+          <button class="chip" data-mode="bicycling" data-i18n="modeBike">🚲 骑行</button><button class="chip" data-mode="driving" data-i18n="modeDrive">🚗 驾车</button>
         </div>
-        <button class="chip primary full" id="routePlanBtn">规划路线（沿真实道路）</button>
-        <div class="muted small" id="planSummary" style="margin-top:8px">起点默认为当前模拟位置，选一个终点后即可规划。</div>
+        <button class="chip primary full" id="routePlanBtn" data-i18n="planBtn">规划路线（沿真实道路）</button>
+        <div class="muted small" id="planSummary" style="margin-top:8px" data-i18n="planInitHint">起点默认为当前模拟位置，选一个终点后即可规划。</div>
         <div class="list compact hidden" id="routeAlts"></div>
         <div class="toolbar hidden" id="routePreviewBar">
-          <button class="chip full" id="routePreviewBtn" style="margin-top:4px">在地图上预览与选线</button>
+          <button class="chip full" id="routePreviewBtn" style="margin-top:4px" data-i18n="previewBtn">在地图上预览与选线</button>
         </div>
-        <div class="muted small hidden" id="routeAltsHint">点选一条备选路线，或在地图上直接点灰色备选线；也可以添加途经点改道。</div>
+        <div class="muted small hidden" id="routeAltsHint" data-i18n="altsHint">点选一条备选路线，或在地图上直接点灰色备选线；也可以添加途经点改道。</div>
       </div>
     </div>
 
     <div id="routeManual" class="hidden">
       <div class="card">
-        <div class="card-title">路径点 <span class="muted" id="routeCount">0 个</span></div>
+        <div class="card-title"><span data-i18n="waypointsTitle">路径点</span> <span class="muted" id="routeCount">0</span></div>
         <div class="list compact" id="routePoints"></div>
         <div class="toolbar">
-          <button class="chip primary" id="routeEdit">在地图上添加路径点</button>
-          <button class="chip" id="routeAddCur">添加当前目标</button>
-          <button class="chip" id="routeClear">清空</button>
+          <button class="chip primary" id="routeEdit" data-i18n="addOnMap">在地图上添加路径点</button>
+          <button class="chip" id="routeAddCur" data-i18n="addCurTarget">添加当前目标</button>
+          <button class="chip" id="routeClear" data-i18n="clear">清空</button>
         </div>
       </div>
     </div>
 
     <div class="card">
-      <div class="row"><span>速度</span><span class="muted" id="routeSpeedText">5 km/h</span></div>
+      <div class="row"><span data-i18n="speedLabel">速度</span><span class="muted" id="routeSpeedText">5 km/h</span></div>
       <input type="range" id="routeSpeed" min="1" max="120" step="1" value="5">
       <div class="toolbar" id="speedChips"></div>
-      <div class="row"><span>速度随机波动</span><span class="muted" id="routeVarText">±20%</span></div>
+      <div class="row"><span data-i18n="varLabel">速度随机波动</span><span class="muted" id="routeVarText">±20%</span></div>
       <input type="range" id="routeVar" min="0" max="60" step="5" value="20">
-      <label class="row switch"><span class="rl">路口随机停顿<div class="desc">步行偶尔驻足，驾车等红灯</div></span><input type="checkbox" id="routePause" checked><i></i></label>
-      <div class="row col"><div class="rl" style="margin-bottom:6px">到达终点后</div>
-        <div class="seg" id="loopSeg"><button class="on" data-loop="none">停在终点</button><button data-loop="pingpong">原路返回</button><button data-loop="loop">循环</button></div>
+      <label class="row switch"><span class="rl"><span data-i18n="pauseTitle">路口随机停顿</span><div class="desc" data-i18n="pauseDesc">步行偶尔驻足，驾车等红灯</div></span><input type="checkbox" id="routePause" checked><i></i></label>
+      <div class="row col"><div class="rl" style="margin-bottom:6px" data-i18n="afterEnd">到达终点后</div>
+        <div class="seg" id="loopSeg"><button class="on" data-loop="none" data-i18n="loopNone">停在终点</button><button data-loop="pingpong" data-i18n="loopPingpong">原路返回</button><button data-loop="loop" data-i18n="loopCycle">循环</button></div>
       </div>
-      <div class="muted small" id="routeSummary">添加至少 2 个路径点</div>
+      <div class="muted small" id="routeSummary" data-i18n="needTwoPts">添加至少 2 个路径点</div>
     </div>
 
     <div class="card">
-      <div class="card-title">计步同步</div>
-      <label class="row switch"><span class="rl">伪造计步传感器<div class="desc">让微信运动、Keep 等读到的步数跟着模拟行走增长。目标 App 必须加进模块作用域并重启该 App。</div></span><input type="checkbox" id="stepFake"><i></i></label>
-      <div class="row"><div class="rl">步幅</div><input type="number" id="stride" step="0.05" min="0.3" max="2" value="0.7"> <span class="muted" style="width:26px">m</span></div>
-      <div class="row"><div class="rl">当前累计步数</div><span class="muted"><b id="curSteps">0</b> 步 <button class="mini" id="stepsSet">修改</button></span></div>
+      <div class="card-title" data-i18n="stepTitle">计步同步</div>
+      <label class="row switch"><span class="rl"><span data-i18n="stepFakeTitle">伪造计步传感器</span><div class="desc" data-i18n="stepFakeDesc">让微信运动、Keep 等读到的步数跟着模拟行走增长。目标 App 必须加进模块作用域并重启该 App。</div></span><input type="checkbox" id="stepFake"><i></i></label>
+      <div class="row"><div class="rl" data-i18n="strideLabel">步幅</div><input type="number" id="stride" step="0.05" min="0.3" max="2" value="0.7"> <span class="muted" style="width:26px">m</span></div>
+      <div class="row"><div class="rl" data-i18n="curStepsLabel">当前累计步数</div><span class="muted"><b id="curSteps">0</b> <button class="mini" id="stepsSet" data-i18n="modify">修改</button></span></div>
       <div class="muted small" id="stepEstimate"></div>
-      <div class="card-title" style="margin-top:12px">刷步数（不移动位置）</div>
-      <div class="row"><div class="rl">增加</div><input type="number" id="burstN" min="1" step="100" value="3000"> <span class="muted" style="width:26px">步</span></div>
-      <div class="row"><div class="rl">速率</div><input type="number" id="burstRate" min="10" step="10" value="110"> <span class="muted" style="width:46px">步/分</span></div>
-      <div class="toolbar"><button class="chip primary" id="burstGo">开始刷步</button><button class="chip" id="burstStop">停止</button></div>
+      <div class="card-title" style="margin-top:12px" data-i18n="burstTitle">刷步数（不移动位置）</div>
+      <div class="row"><div class="rl" data-i18n="burstAdd">增加</div><input type="number" id="burstN" min="1" step="100" value="3000"> <span class="muted" style="width:34px" data-i18n="burstUnit">步</span></div>
+      <div class="row"><div class="rl" data-i18n="burstRate">速率</div><input type="number" id="burstRate" min="10" step="10" value="110"> <span class="muted" style="width:46px" data-i18n="burstRateUnit">步/分</span></div>
+      <div class="toolbar"><button class="chip primary" id="burstGo" data-i18n="burstStart">开始刷步</button><button class="chip" id="burstStop" data-i18n="btnStopMini">停止</button></div>
       <div class="muted small" id="burstText"></div>
     </div>
 
-    <button class="go" id="routeGo"><span id="routeGoText">开始路线模拟</span></button>
+    <button class="go" id="routeGo"><span id="routeGoText" data-i18n="startRouteBtn">开始路线模拟</span></button>
     <div class="card">
-      <div class="card-title">已保存的路线</div>
+      <div class="card-title" data-i18n="savedRoutesTitle">已保存的路线</div>
       <div class="list compact" id="routeSaved"></div>
     </div>
   </div>
 </section>
 
 <section class="page" id="page-privacy">
-  <header><button class="back" data-back></button><h2>隐私加固</h2></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navPrivacy">隐私加固</h2></header>
   <div class="page-body" id="privacyBody"></div>
 </section>
 
 <section class="page" id="page-settings">
-  <header><button class="back" data-back></button><h2>设置</h2></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navSettings">设置</h2></header>
   <div class="page-body" id="settingsBody"></div>
 </section>
 
 <section class="page" id="page-env">
-  <header><button class="back" data-back></button><h2>环境检查</h2><button class="text" id="envRefresh">刷新</button></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navEnv">环境检查</h2><button class="text" id="envRefresh" data-i18n="refresh">刷新</button></header>
   <div class="page-body">
     <div class="env-hero hidden" id="envHero"></div>
     <div class="list" id="envList"></div>
     <div class="toolbar">
-      <button class="chip primary" id="envSetup">一键 Root 配置</button>
-      <button class="chip" id="envReboot">重启手机</button>
-      <button class="chip" id="envLog">框架日志</button>
-      <button class="chip" id="envCopy">复制诊断</button>
+      <button class="chip primary" id="envSetup" data-i18n="rootSetupBtn">一键 Root 配置</button>
+      <button class="chip" id="envBattery" data-i18n="ignoreBatBtn">忽略电池优化</button>
+      <button class="chip" id="envReboot" data-i18n="rebootBtn">重启手机</button>
+      <button class="chip" id="envLog" data-i18n="fwLogBtn">框架日志</button>
+      <button class="chip" id="envCopy" data-i18n="copyDiagBtn">复制诊断</button>
     </div>
     <pre class="log hidden" id="envLogBox"></pre>
-    <div class="card muted small" id="envHelp">
-      需要：手机已 Root，已安装 LSPosed / Vector 框架。模块作用域勾选「系统框架 (android)」和「电话 (com.android.phone)」，启用或升级后请完整重启手机。日常开关无需再重启。
+    <div class="card muted small" id="envHelp" data-i18n="envHelp">
+      需要：已安装 LSPosed / Vector 框架。模块作用域勾选「系统框架 (android)」和「电话 (com.android.phone)」，启用或升级后请完整重启手机。支持免 Root 的系统 Binder 直传配置；Root 可用于一键配置与自动重启目标应用。
     </div>
   </div>
 </section>
 
 <section class="page" id="page-about">
-  <header><button class="back" data-back></button><h2>关于与用法</h2></header>
+  <header><button class="back" data-back></button><h2 data-i18n="navAbout">关于与用法</h2></header>
   <div class="page-body">
     <div class="card">
-      <div class="card-title">任意门是什么</div>
-      <p>一个基于 Xposed 的全局位置模拟工具。它在系统定位服务内部改写每个应用收到的定位，并抹去「模拟位置」标记；同时用测试定位源持续推送坐标，室内没有 GPS 信号也照样有定位。</p>
+      <div class="card-title" data-i18n="aboutWhatTitle">任意门是什么</div>
+      <p data-i18n="aboutWhatBody">一个基于 Xposed 的全局位置模拟工具。它在系统定位服务内部改写每个应用收到的定位，并抹去「模拟位置」标记；同时用测试定位源持续推送坐标，室内没有 GPS 信号也照样有定位。</p>
     </div>
     <div class="card">
-      <div class="card-title">怎么用</div>
+      <div class="card-title" data-i18n="aboutHowTitle">怎么用</div>
       <ol>
-        <li>「环境检查」里确认框架已激活、作用域已配置，首次需重启一次。</li>
-        <li>搜索地点、粘贴坐标、直接点地图或拖动粉色大头针，选好位置。</li>
-        <li>点「开始模拟」。任何应用看到的都是这个位置，开关随时切换，无需重启。</li>
-        <li>用方向键 / 悬浮摇杆（支持折叠悬浮球与巡航锁定）微调，或用「路线模拟」设起点终点，按步行 / 跑步 / 骑行 / 驾车沿真实道路移动，可同步伪造步数。</li>
-        <li>「隐私加固」一键屏蔽定位环境并伪造设备标识；说明里写清了做不到的部分。</li>
+        <li data-i18n="aboutHow1">「环境检查」里确认框架已激活、作用域已配置，首次需重启一次；建议加入电池优化白名单防止后台冻结。</li>
+        <li data-i18n="aboutHow2">搜索地点、粘贴坐标、直接点地图或拖动粉色大头针，选好位置。</li>
+        <li data-i18n="aboutHow3">点「开始模拟」。可在设置里开启「自动重启目标应用」清除微信/钉钉定位缓存。</li>
+        <li data-i18n="aboutHow4">用方向键 / 悬浮摇杆（支持折叠悬浮球与巡航锁定）微调，或用「路线模拟」沿真实道路移动。</li>
+        <li data-i18n="aboutHow5">「隐私加固」一键屏蔽定位环境并伪造设备标识；支持中/英文界面切换。</li>
       </ol>
     </div>
     <div class="card">
-      <div class="card-title">坐标系说明</div>
-      <p>内部一律使用 WGS-84（GPS 坐标）。高德地图瓦片为 GCJ-02，应用已自动纠偏，所以你在高德底图上点的位置就是应用里看到的位置。从高德/百度网页复制来的坐标，请在设置里选择对应的坐标系再粘贴。</p>
+      <div class="card-title" data-i18n="aboutCrsTitle">坐标系说明</div>
+      <p data-i18n="aboutCrsBody">内部一律使用 WGS-84（GPS 坐标）。高德地图瓦片为 GCJ-02，应用已自动纠偏，所以你在高德底图上点的位置就是应用里看到的位置。从高德/百度网页复制来的坐标，请在设置里选择对应的坐标系再粘贴。</p>
     </div>
     <div class="card">
-      <div class="card-title">防检测建议</div>
-      <p>保持「屏蔽 WiFi / 基站定位」开启，可避免高德、腾讯等定位 SDK 用周围 WiFi 反推真实位置。随机漂移 2～5 米更像真实 GPS。目标应用一般<b>不需要</b>加进作用域，也不要设为豁免——只勾「系统框架」「电话」「蓝牙」即可。</p>
+      <div class="card-title" data-i18n="aboutAntiTitle">防检测建议</div>
+      <p data-i18n="aboutAntiBody">保持「屏蔽 WiFi / 基站定位」开启，可避免高德、腾讯等定位 SDK 用周围 WiFi 反推真实位置。随机漂移 2～5 米更像真实 GPS。目标应用一般不需要加进作用域，也不要设为豁免——只勾「系统框架」「电话」「蓝牙」即可。</p>
     </div>
     <div class="card warn-card">
-      <div class="card-title">某些应用（微信 / QQ / 打卡类）总跳回真实位置？</div>
-      <p>个别应用（如微信、QQ、得力e+）在<b>全屏冷启动</b>那一下，会先用自带的定位 SDK 发一次网络定位、按<b>公网 IP</b> 抓到真实位置并抓住不放——这一步在应用自己进程里、用的是真实公网 IP，任意门够不着。微信 / QQ 走腾讯 SDK、得力走高德 SDK，行为一样，不是针对某个 app。按下面的姿势基本都能成：</p>
-      <ul class="tight">
-        <li>先在任意门<b>设好位置、点开始模拟</b>，再打开目标应用。</li>
-        <li>用<b>小窗 / 分屏 / 悬浮窗</b>打开，成功率最高。</li>
-        <li><b>别把它划掉后台</b>（保持热启动更稳）；万一划掉了，重开后<b>先等几秒</b>让定位刷成虚拟的再操作。</li>
-        <li>想让<b>冷启动全屏</b>也稳，唯一的办法是让公网 IP 也变过去——连一个目标地区的加速 / VPN；任意门改不了 IP。</li>
-      </ul>
+      <div class="card-title" data-i18n="aboutWarnTitle">某些应用（微信 / QQ / 打卡类）总跳回真实位置？</div>
+      <p data-i18n="aboutWarnBody">个别应用（如微信、QQ、得力e+）在全屏冷启动时会先按公网 IP 抓一次网络定位。建议：先开启模拟并在设置中开启「忽略电池优化」与「开始时自动重启目标应用」清缓存；若跨省仍被服务端按公网 IP 校正，则需配合目标地区 VPN。</p>
     </div>
     <div class="card">
-      <div class="card-title">赞赏支持 ☕</div>
-      <p>任意门免费、开源、无广告。如果它帮到了你，欢迎请作者喝杯奶茶——完全自愿，一分不打赏也照样用全部功能。</p>
-      <button class="chip primary full" id="btnDonate">微信赞赏作者</button>
+      <div class="card-title" data-i18n="aboutDonateTitle">赞赏支持 ☕</div>
+      <p data-i18n="aboutDonateBody">任意门免费、开源、无广告。如果它帮到了你，欢迎请作者喝杯奶茶——完全自愿，一分不打赏也照样用全部功能。</p>
+      <button class="chip primary full" id="btnDonate" data-i18n="aboutDonateBtn">微信赞赏作者</button>
     </div>
-    <div class="card muted small">版本 <span id="aboutVer"></span> · 仅供学习与测试使用</div>
+    <div class="card muted small"><span data-i18n="aboutVerPrefix">版本 </span><span id="aboutVer"></span><span data-i18n="aboutVerSuffix"> · 仅供学习与测试使用</span></div>
   </div>
 </section>
 
@@ -283,6 +278,7 @@
 
 <script src="leaflet.js"></script>
 <script src="preview.js"></script>
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

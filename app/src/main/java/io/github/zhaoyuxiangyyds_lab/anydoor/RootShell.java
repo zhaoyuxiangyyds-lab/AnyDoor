@@ -12,7 +12,24 @@ public final class RootShell {
         public String out = "", err = "";
         public boolean ok() { return code == 0; }
     }
-    public static Result run(String script) { return runCommand(new String[]{"su"}, script, 12000); }
+    private static final String[] SU_CANDIDATES = {
+            "/system/bin/su", "/system/xbin/su", "/sbin/su",
+            "/data/adb/ap/bin/su", "/data/adb/ksu/bin/su",
+            "/debug_ramdisk/su", "/vendor/bin/su"
+    };
+
+    public static String suPath() {
+        for (String p : SU_CANDIDATES) {
+            try {
+                File f = new File(p);
+                if (f.exists() && f.canExecute()) return p;
+            } catch (Throwable ignored) {
+            }
+        }
+        return "su";
+    }
+
+    public static Result run(String script) { return runCommand(new String[]{suPath()}, script, 12000); }
 
     static Result runCommand(String[] command, String script, long timeoutMs) {
         Result r = new Result();

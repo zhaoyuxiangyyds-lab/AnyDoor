@@ -55,6 +55,9 @@ public final class Keys {
     public static final String SEARCH_SRC = "search_src";
     public static final String INPUT_CRS = "input_crs";
     public static final String THEME = "theme";
+    public static final String LANG = "lang";
+    public static final String RESTART_APPS = "restart_apps";
+    public static final String AUTO_RESTART = "auto_restart";
     public static final String JOY_SPEED = "joy_speed";
     public static final String NOMINATIM = "nominatim";
     public static final String LAST_VIEW = "last_view";
@@ -66,4 +69,7 @@ public final class Keys {
     public static final String PROBE_PROVIDER = "anydoor.probe";
     /** last-location probe name the driver uses to ask system_server for one round of direct delivery */
     public static final String PUMP_PROVIDER = "anydoor.pump";
+    /** authenticated Binder channel (LocationManager.sendExtraCommand) to push snapshots without root */
+    public static final String SYNC_PROVIDER = "anydoor.sync";
+    public static final String SYNC_CMD = "push_snapshot";
 }
