@@ -126,6 +126,8 @@
     descMockDriver: 'Continuously push fixes even indoors without GPS signal.',
     lblMockNet: 'Also Spoof Network Provider',
     descMockNet: 'Rewrite network location provider alongside GPS.',
+    lblRegDeliver: 'Single-Fix Repair (enable if location fails)',
+    descRegDeliver: 'Some mini-programs and map SDKs (AMap, check-in/attendance tools) request one fix and give up within milliseconds, racing the once-per-second push — the page spins or claims location is unavailable. Turn this on: a freshly spoofed fix is delivered the moment the request becomes active. Off by default; enable when you hit this.',
     secKeepAlive: 'Stability & Target App Restart',
     lblBatKeep: 'Battery Optimization Whitelist',
     descBatKeep: 'Prevents OEM ROMs from freezing AnyDoor 10–15s after entering background (fixes drops in WeChat/DingTalk).',

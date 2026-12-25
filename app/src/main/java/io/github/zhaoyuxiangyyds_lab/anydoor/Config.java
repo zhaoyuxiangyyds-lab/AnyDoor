@@ -173,6 +173,7 @@ public final class Config {
         if (!p.contains(Keys.MOCK_DRIVER)) e.putBoolean(Keys.MOCK_DRIVER, true);
         if (!p.contains(Keys.MOCK_NETWORK)) e.putBoolean(Keys.MOCK_NETWORK, true);
         if (!p.contains(Keys.APP_HOOK)) e.putBoolean(Keys.APP_HOOK, true);
+        if (!p.contains(Keys.REGISTER_DELIVER)) e.putBoolean(Keys.REGISTER_DELIVER, false);
         if (!p.contains(Keys.EXEMPT)) e.putString(Keys.EXEMPT, "");
         if (!p.contains(Keys.STEPS)) e.putString(Keys.STEPS, "0");
         if (!p.contains(Keys.STRIDE)) e.putString(Keys.STRIDE, "0.7");

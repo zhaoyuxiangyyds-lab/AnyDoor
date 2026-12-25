@@ -157,6 +157,11 @@ final class SpoofState {
         return bool(Keys.DEBUG_LOG, false);
     }
 
+    /** Registration immediate-deliver patch (single-shot LBS fix such as Amap). Opt-in. */
+    boolean registerDeliver() {
+        return bool(Keys.REGISTER_DELIVER, false);
+    }
+
     String str(String k, String def) {
         refresh();
         String s = rawStr(k, def);
