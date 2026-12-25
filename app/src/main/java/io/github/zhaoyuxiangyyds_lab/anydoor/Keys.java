@@ -27,6 +27,8 @@ public final class Keys {
     public static final String EXEMPT = "exempt";      // comma separated packages that keep real location
     public static final String APP_HOOK = "app_hook";  // per-app hooks in scoped apps
     public static final String DEBUG_LOG = "debug_log";
+    /** Android 12+ immediate-deliver patch: hand a fresh fix to a registration the moment it goes active. */
+    public static final String REGISTER_DELIVER = "register_deliver";
 
     // route / pedometer (config)
     public static final String STEPS = "steps";          // String(double) cumulative fake step count

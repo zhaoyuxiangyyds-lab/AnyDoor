@@ -720,6 +720,7 @@ async function renderSettings() {
   c2.appendChild(switchRow(T('lblGnss', '屏蔽原始 GNSS'), 'gnss_block', cfg.gnss_block !== false, T('descGnss', '屏蔽卫星原始观测量，防止应用自行解算')));
   c2.appendChild(switchRow(T('lblMockDriver', '推送到测试定位源'), 'mock_driver', cfg.mock_driver !== false, T('descMockDriver', '室内无 GPS 信号时也能持续输出定位')));
   c2.appendChild(switchRow(T('lblMockNet', '同时模拟网络定位'), 'mock_network', cfg.mock_network !== false, T('descMockNet', '连同 network provider 一起改写')));
+  c2.appendChild(switchRow(T('lblRegDeliver', '单次定位修复（定位拿不到时打开）'), 'register_deliver', cfg.register_deliver === true, T('descRegDeliver', '有些小程序和地图 SDK（如高德、打卡签到类）只请求一次定位、几十毫秒就放弃，可能来不及等到每隔 1 秒一次的模拟位置，表现为页面一直转圈或提示没有定位权限。遇到这种情况打开本开关：应用一请求定位就立刻给它一次模拟位置，一般就能拿到。默认关闭，遇到问题再开。')));
   b.appendChild(c2);
 
   b.appendChild(sectionTitle(T('secExempt', '豁免应用（保留真实定位）')));
@@ -1325,7 +1326,7 @@ function importAll() {
     try { const d = JSON.parse(v); if (d.config) saveConfig(d.config); if (d.favorites) { S.favs = d.favorites; setJSON('favorites', S.favs); } if (d.routes) { S.routes = d.routes; setJSON('routes', S.routes); } if (d.amap_key != null) setApp('amap_key', d.amap_key); if (d.input_crs) { S.crs = d.input_crs; setApp('input_crs', d.input_crs); } if (d.theme) { setApp('theme', d.theme); applyTheme(d.theme); } toast('导入成功'); renderSettings(); } catch (e) { toast('JSON 解析失败'); }
   });
 }
-function resetDefaults() { confirmModal('恢复默认', '将清空所有模拟参数并恢复默认值，收藏与历史保留。', () => { saveConfig({ jitter: 3, alt: 50, acc: 8, interval: 1000, wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, exempt: '' }); renderSettings(); toast('已恢复默认'); }, '恢复', true); }
+function resetDefaults() { confirmModal('恢复默认', '将清空所有模拟参数并恢复默认值，收藏与历史保留。', () => { saveConfig({ jitter: 3, alt: 50, acc: 8, interval: 1000, wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, register_deliver: false, exempt: '' }); renderSettings(); toast('已恢复默认'); }, '恢复', true); }
 
 /* ==== favorites import/export ==== */
 function favExport() { N.copy(JSON.stringify(S.favs)); toast('收藏已复制'); }

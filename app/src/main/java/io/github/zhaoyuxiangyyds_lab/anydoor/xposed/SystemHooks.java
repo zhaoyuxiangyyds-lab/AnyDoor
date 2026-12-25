@@ -14,6 +14,7 @@ import io.github.zhaoyuxiangyyds_lab.anydoor.ConfigSnapshot;
 import io.github.zhaoyuxiangyyds_lab.anydoor.BuildInfo;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -34,7 +35,7 @@ final class SystemHooks {
     private static final int EVENT_CELL_INFO_CHANGED = 11;
 
     /** Hook counts, reported back to the app through the probe provider (see LastLocationHook). */
-    private static volatile int lastHooks, deliverHooks, reportHooks, acceptHooks, mockGrantHooks, cellGateHooks, syncHooks;
+    private static volatile int lastHooks, deliverHooks, reportHooks, acceptHooks, registerHooks, mockGrantHooks, cellGateHooks, syncHooks;
     private static final java.util.concurrent.atomic.AtomicLong deliveries = new java.util.concurrent.atomic.AtomicLong();
     private static volatile long lastDelivery;
     private static volatile String wifiState = "none", connState = "none";
@@ -126,6 +127,12 @@ final class SystemHooks {
                 // builds where the report path is bypassed, and it honours the exempt list per package.
                 acceptHooks = installAcceptHooks(lpm, st);
                 HookEntry.log("Registration.acceptLocationChange hooks: " + acceptHooks);
+                // A fresh registration only receives a fix when the provider next reports. Single-shot
+                // clients (Amap in Device_Sensors mode) register gps and give up within tens of ms,
+                // while our test provider pushes on its own cadence, so the request races the push and
+                // usually loses. Hand the new registration one spoofed fix the moment it becomes active.
+                registerHooks = installRegisterHooks(lpm, st);
+                HookEntry.log("Registration.onActive immediate-deliver hooks: " + registerHooks);
             }
             // raw GNSS data (measurements, navigation messages, NMEA sentences) would reveal the
             // real position
@@ -508,7 +515,7 @@ final class SystemHooks {
     /** Summary of what got hooked, for the app's environment check. */
     static String hookSummary() {
         return "last=" + lastHooks + " deliver=" + deliverHooks + " report=" + reportHooks
-                + " accept=" + acceptHooks + " mock=" + mockGrantHooks + " sync=" + syncHooks
+                + " accept=" + acceptHooks + " reg=" + registerHooks + " mock=" + mockGrantHooks + " sync=" + syncHooks
                 + " wifi=" + wifiState + " conn=" + connState + " cellgate=" + cellGateHooks + " pump=" + Pump.status();
     }
 
@@ -786,6 +793,91 @@ final class SystemHooks {
     }
 
     /**
+     * Android 12+: LocationProviderManager$LocationRegistration.onActive /
+     * GetCurrentLocationListenerRegistration.onActive. After a registration turns active, deliver
+     * one freshly built spoofed fix to that registration right away (acceptLocationChange +
+     * executeOperation), so a short-lived request never has to wait for the provider's next report.
+     */
+    private static int installRegisterHooks(final Class<?> lpm, final SpoofState st) {
+        final Class<?> resultCls = XposedHelpers.findClassIfExists("android.location.LocationResult", lpm.getClassLoader());
+        if (resultCls == null) return 0;
+        java.util.LinkedHashSet<Class<?>> classes = new java.util.LinkedHashSet<>();
+        try {
+            classes.addAll(Arrays.asList(lpm.getDeclaredClasses()));
+        } catch (Throwable ignored) {
+        }
+        for (String name : new String[]{"LocationRegistration", "GetCurrentLocationListenerRegistration"}) {
+            Class<?> c = XposedHelpers.findClassIfExists(lpm.getName() + "$" + name, lpm.getClassLoader());
+            if (c != null) classes.add(c);
+        }
+        XC_MethodHook onActive = new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam p) {
+                if (!st.started() || Pump.injecting() || !st.registerDeliver()) return;
+                try {
+                    Object reg = p.thisObject;
+                    String pkg = AcceptHook.registrationPackage(reg);
+                    if (pkg != null && st.isExempt(pkg)) return;
+                    Object manager;
+                    try {
+                        manager = XposedHelpers.getSurroundingThis(reg);
+                    } catch (Throwable t) {
+                        return;
+                    }
+                    String provider = managerName(manager);
+                    if (!"gps".equals(provider) && !"network".equals(provider)
+                            && !"fused".equals(provider) && !"passive".equals(provider)) return;
+                    Location fake = st.build(provider, null);
+                    Object lr;
+                    try {
+                        lr = XposedHelpers.callStaticMethod(resultCls, "wrap", (Object) new Location[]{fake});
+                    } catch (Throwable t) {
+                        List<Location> list = new ArrayList<>();
+                        list.add(fake);
+                        lr = XposedHelpers.callStaticMethod(resultCls, "create", list);
+                    }
+                    java.lang.reflect.Method accept = null, exec = null;
+                    for (Class<?> c = reg.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+                        for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                            if (accept == null && "acceptLocationChange".equals(m.getName())
+                                    && m.getParameterTypes().length == 1) accept = m;
+                            if (exec == null && "executeOperation".equals(m.getName())
+                                    && m.getParameterTypes().length == 1) exec = m;
+                        }
+                    }
+                    if (accept == null || exec == null) return;
+                    accept.setAccessible(true);
+                    exec.setAccessible(true);
+                    Object op = accept.invoke(reg, lr);
+                    if (op == null) return;
+                    exec.invoke(reg, op);
+                    deliveries.incrementAndGet();
+                    lastDelivery = System.currentTimeMillis();
+                    if (st.debug()) HookEntry.log("register → spoof for " + pkg + " (" + provider + ")");
+                } catch (Throwable t) {
+                    if (st.debug()) HookEntry.log("register deliver failed: " + t);
+                }
+            }
+        };
+        int n = 0;
+        for (Class<?> c : classes) {
+            if (c == null) continue;
+            boolean declares = false;
+            try {
+                for (java.lang.reflect.Method m : c.getDeclaredMethods()) {
+                    if ("onActive".equals(m.getName()) && m.getParameterTypes().length == 0) {
+                        declares = true;
+                        break;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            if (declares) n += HookUtil.hookAll(c, "onActive", onActive);
+        }
+        return n;
+    }
+
+    /**
      * Android 12+: LocationProviderManager$…Registration.acceptLocationChange(LocationResult).
      * Rewrites only this recipient, including cached delivery; leaves global cache and exemptions intact.
      */
@@ -813,7 +905,7 @@ final class SystemHooks {
             if (st.debug()) HookEntry.log("accept → spoof for " + pkg);
         }
 
-        private static String registrationPackage(Object reg) {
+        static String registrationPackage(Object reg) {
             try {
                 Object id = XposedHelpers.callMethod(reg, "getIdentity");
                 return (String) XposedHelpers.callMethod(id, "getPackageName");

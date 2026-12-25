@@ -46,6 +46,8 @@ public class StateTest {
         reset();Map<String,Object> v=values(1,true,"11");v.put("exempt","com.example.client");v.put("privacy",true);write(v);
         st=new SpoofState(false,"com.example.client");check(!st.started()&&!st.privacy(),"client exemption applies to location and privacy");
         tick();v=values(2,true,"11");v.put("app_hook",false);write(v);check(!st.started(),"client hook switch honored");
+        reset();write(values(1,true,"11"));st=new SpoofState();check(!st.registerDeliver(),"register-deliver switch defaults off");
+        tick();v=values(2,true,"11");v.put("register_deliver",true);write(v);check(st.registerDeliver(),"register-deliver switch honored");
         System.out.println("StateTest: "+count+" assertions passed");
     }
 }
