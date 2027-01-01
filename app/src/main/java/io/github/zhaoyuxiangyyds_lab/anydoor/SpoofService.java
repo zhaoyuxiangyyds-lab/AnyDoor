@@ -369,7 +369,7 @@ public class SpoofService extends Service {
     }
 
     /**
-     * A test provider is not running (exempt apps configured, driver disabled, network mock off,
+     * A test provider is not running (exempt apps or scope mode, driver disabled, network mock off,
      * or the ROM refused the mock-location op): ask the framework hook to hand one round of spoofed
      * fixes directly to the location registrations of non-exempt apps on those providers. The real
      * providers keep running for exempt apps.
@@ -433,11 +433,13 @@ public class SpoofService extends Service {
     private void addProviders() {
         if (!running || !permissionsReady) return;
         SharedPreferences c = Config.config(this);
-        boolean exempt = !c.getString(Keys.EXEMPT, "").trim().isEmpty();
+        AppFilter filter = Config.filter(c);
         boolean driver = c.getBoolean(Keys.MOCK_DRIVER, true);
-        providers.reconcile(generation, driver && !exempt,
+        providers.reconcile(generation, driver && !filter.perApp(),
                 c.getBoolean(Keys.MOCK_NETWORK, true), SystemClock.elapsedRealtime());
-        if (exempt) providerNote = "已设置豁免应用：测试定位源已停用，其他应用改由系统框架直推模拟定位；豁免应用照常收到真实定位";
+        if (filter.scopeMode && filter.apps.isEmpty()) providerNote = "作用域模式，但还没有填入应用：虚拟定位目前不对任何应用生效，请到「设置 → 生效应用」添加包名";
+        else if (filter.scopeMode) providerNote = "作用域模式：虚拟定位仅对填入的 " + filter.apps.size() + " 个应用生效（由系统框架直推），测试定位源已停用；其他应用照常收到真实定位";
+        else if (filter.perApp()) providerNote = "已设置豁免应用：测试定位源已停用，其他应用改由系统框架直推模拟定位；豁免应用照常收到真实定位";
         else if (!driver) providerNote = "测试定位源已关闭：由系统框架直推模拟定位";
         else if (!providers.hasProviders() && !providers.error().isEmpty()) providerNote = "测试定位源不可用：暂由系统框架直推模拟定位";
         else providerNote = "";

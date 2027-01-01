@@ -142,7 +142,7 @@ public class JsBridge {
         });
     }
 
-    /** List installed user apps (plus updated system apps) for the exempt-app picker. */
+    /** List installed user apps (plus updated system apps) for the app pickers (exempt / scope list, restart list). */
     @JavascriptInterface
     public void listAppsAsync(final int id) {
         pool.submit(() -> {
@@ -222,6 +222,10 @@ public class JsBridge {
                 o.put("sysCellGate", probe.getInt("cellGate", -1));
             }
             o.put("started", Config.config(act).getBoolean(Keys.STARTED, false));
+            // mode and count only: package names stay out of the exported diagnostics
+            AppFilter filter = Config.filter(Config.config(act));
+            o.put("appMode", filter.scopeMode ? Keys.MODE_SCOPE : Keys.MODE_EXEMPT);
+            o.put("appCount", filter.apps.size());
             RootShell.Result cli = RootShell.run("ls /data/adb/lspd/cli >/dev/null 2>&1 && echo yes");
             o.put("vectorCli", cli.out.contains("yes"));
             if (cli.out.contains("yes")) {

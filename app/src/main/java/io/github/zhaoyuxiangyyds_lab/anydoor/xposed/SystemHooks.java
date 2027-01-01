@@ -21,7 +21,8 @@ import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 
 /**
- * Hooks inside system_server: every app on the device receives the spoofed location, and
+ * Hooks inside system_server: every app on the device (minus the exempt ones, or in scope mode only
+ * the listed ones – see SpoofState.isExempt) receives the spoofed location, and
  * (optionally) WiFi scan results / cell registrations are hidden from non-system apps so that
  * network-positioning SDKs (Amap/Tencent/Baidu) cannot derive the real position.
  */
@@ -99,19 +100,20 @@ final class SystemHooks {
             Class<?> lpm = XposedHelpers.findClassIfExists("com.android.server.location.provider.LocationProviderManager", cl);
             if (lpm != null) {
                 // onReportLocation is the single, stable choke point every provider report passes
-                // through before it fans out to registrations and the last-location cache. When no
-                // app is exempt we replace the incoming LocationResult here: it is far more reliable
+                // through before it fans out to registrations and the last-location cache. When every
+                // app is spoofed we replace the incoming LocationResult here: it is far more reliable
                 // than the per-registration classes (whose names differ across OEM builds), it also
                 // strips the mock-provider flag that the test provider stamps on its fixes (so a
                 // streaming client that drops flagged fixes no longer snaps back to the real
                 // position), and it covers the real provider overriding a spoofed fix a second
-                // later. With an exempt app configured we must keep the real report intact for them,
-                // so there we fall back to the per-registration rewrite that can skip exempt apps.
+                // later. With an exempt app configured, or in scope mode, the real report must stay
+                // intact for the apps that keep their real location, so there we fall back to the
+                // per-registration rewrite that can skip them.
                 reportHooks = HookUtil.hookAll(lpm, "onReportLocation", new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam p) {
                         if (Pump.injecting() || !st.started() || p.args.length == 0 || p.args[0] == null) return;
-                        if (st.hasExempt()) return;
+                        if (st.perApp()) return;
                         Object replaced = spoofResult(st, p.args[0], p.thisObject);
                         if (replaced == null) return;
                         p.args[0] = replaced;
@@ -122,8 +124,8 @@ final class SystemHooks {
                 });
                 HookEntry.log("LocationProviderManager.onReportLocation hooks: " + reportHooks);
                 // The per-registration delivery point also covers the
-                // "deliver cached last location on register" fast path, the exempt-app case, and OEM
-                // builds where the report path is bypassed, and it honours the exempt list per package.
+                // "deliver cached last location on register" fast path, exempt / scope mode, and OEM
+                // builds where the report path is bypassed, and it honours the app list per package.
                 acceptHooks = installAcceptHooks(lpm, st);
                 HookEntry.log("Registration.acceptLocationChange hooks: " + acceptHooks);
             }
@@ -146,7 +148,7 @@ final class SystemHooks {
                     "addNmeaListener", "registerGnssNmeaCallback"}) {
                 HookUtil.hookAll(lms, m, deny);
             }
-            // fallback driver for the cases where no test provider may run (exempt apps, mock op refused)
+            // fallback driver for the cases where no test provider may run (exempt / scope mode, mock op refused)
             Pump.install(lpm, lms, st);
         }
 
@@ -600,7 +602,8 @@ final class SystemHooks {
     static boolean shouldBlockPackage(SpoofState st, int uid, String pkg, String featureKey) {
         if (!(st.started() || st.privacy()) || !st.bool(featureKey, true)) return false;
         if (uid >= 0 && HookUtil.isSystemUid(uid)) return false;
-        if (pkg == null) return uid >= 0;   // unnamed caller: block only when we know it is a normal app
+        // unnamed caller: block only when we know it is a normal app, and never in scope mode
+        if (pkg == null) return uid >= 0 && !st.isExempt(null);
         return !HookUtil.isInfraPackage(pkg) && !st.isExempt(pkg);
     }
 

@@ -49,6 +49,12 @@ public class CoreTest {
         m.put("lat","NaN");check(ConfigSnapshot.from(m)==null,"NaN rejected");
         m.put("lat","91");check(ConfigSnapshot.from(m)==null,"invalid latitude rejected");
         m.put("lat","31");m.remove("_schema");check(ConfigSnapshot.from(m)==null,"legacy unversioned snapshot rejected");
+        AppFilter f=AppFilter.of(null,"",""); check(!f.perApp()&&!f.keepsReal("a.b")&&!f.keepsReal(null),"default config spoofs every app");
+        f=AppFilter.of("exempt"," a.b , c.d","x.y"); check(f.perApp()&&f.keepsReal("a.b")&&f.keepsReal("c.d")&&!f.keepsReal("x.y")&&!f.keepsReal(null),"exempt mode uses only the exempt list");
+        f=AppFilter.of("exempt"," , ",""); check(!f.perApp(),"separators alone are not an exemption");
+        f=AppFilter.of("scope","a.b","x.y，z.w\nq.r"); check(f.perApp()&&!f.keepsReal("x.y")&&!f.keepsReal("z.w")&&!f.keepsReal("q.r"),"scope mode spoofs listed apps, any separator");
+        check(f.keepsReal("a.b")&&f.keepsReal("x")&&f.keepsReal("x.y.z")&&f.keepsReal(null),"scope mode leaves everything else alone, exact names only");
+        f=AppFilter.of("scope","",null); check(f.perApp()&&f.keepsReal("a.b"),"empty scope spoofs nobody");
         System.out.println("CoreTest: "+count+" assertions passed");
     }
 }

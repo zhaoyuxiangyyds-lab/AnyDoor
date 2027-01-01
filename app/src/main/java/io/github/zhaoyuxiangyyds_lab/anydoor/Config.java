@@ -173,7 +173,9 @@ public final class Config {
         if (!p.contains(Keys.MOCK_DRIVER)) e.putBoolean(Keys.MOCK_DRIVER, true);
         if (!p.contains(Keys.MOCK_NETWORK)) e.putBoolean(Keys.MOCK_NETWORK, true);
         if (!p.contains(Keys.APP_HOOK)) e.putBoolean(Keys.APP_HOOK, true);
+        if (!p.contains(Keys.APP_MODE)) e.putString(Keys.APP_MODE, Keys.MODE_EXEMPT);
         if (!p.contains(Keys.EXEMPT)) e.putString(Keys.EXEMPT, "");
+        if (!p.contains(Keys.SCOPE_APPS)) e.putString(Keys.SCOPE_APPS, "");
         if (!p.contains(Keys.STEPS)) e.putString(Keys.STEPS, "0");
         if (!p.contains(Keys.STRIDE)) e.putString(Keys.STRIDE, "0.7");
         if (!p.contains(Keys.STEP_FAKE)) e.putBoolean(Keys.STEP_FAKE, false);
@@ -254,6 +256,10 @@ public final class Config {
             dbl = !dbl;
         }
         return (10 - sum % 10) % 10;
+    }
+
+    public static AppFilter filter(SharedPreferences p) {
+        return AppFilter.of(p.getString(Keys.APP_MODE, ""), p.getString(Keys.EXEMPT, ""), p.getString(Keys.SCOPE_APPS, ""));
     }
 
     public static double num(SharedPreferences p, String k, double def) {

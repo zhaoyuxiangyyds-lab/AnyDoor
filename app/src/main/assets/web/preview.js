@@ -3,7 +3,7 @@
    On device, window.Native exists and this whole shim is skipped. */
 if (!window.Native) {
   const store = {
-    config: { started: false, lat: '39.908722', lng: '116.397499', alt: '50', acc: '8', jitter: '3', interval: '1000', wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, exempt: '' },
+    config: { started: false, lat: '39.908722', lng: '116.397499', alt: '50', acc: '8', jitter: '3', interval: '1000', wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, app_mode: 'exempt', exempt: '', scope_apps: '' },
     app: { map_layer: 'amap', input_crs: 'wgs84', search_src: 'auto', theme: 'auto', lang: 'auto', amap_key: 'preview_demo_key_0000000000000000', restart_apps: '', auto_restart: 'false' },
   };
   let running = false, curLat = 39.908722, curLng = 116.397499, route = null, routeStart = 0, steps = 1234, burst = 0;
@@ -26,6 +26,7 @@ if (!window.Native) {
     sysHooks: 'last=1 deliver=0 report=1 accept=2 mock=4 sync=1 wifi=ok conn=ok cellgate=2 pump=12+',
     sysPump: '12+', injected: 0, lastInject: 0, sysWifi: 'ok', sysConn: 'ok', sysCellGate: 2, sysSdk: 34,
     root: true, mockAllowed: true, overlay: true, vectorCli: true, moduleEnabled: true,
+    appMode: store.config.app_mode, appCount: String((store.config.app_mode === 'scope' ? store.config.scope_apps : store.config.exempt) || '').split(',').filter(s => s.trim()).length,
     scope: 'android/0 com.android.phone/0 com.android.bluetooth/0',
     sdk: 34, device: 'Preview Device / Android 14', mockError: '',
     service: { running, gpsReady: running, networkReady: running },

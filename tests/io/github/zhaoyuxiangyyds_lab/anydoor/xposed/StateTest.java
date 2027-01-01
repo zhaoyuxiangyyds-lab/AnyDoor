@@ -46,6 +46,15 @@ public class StateTest {
         reset();Map<String,Object> v=values(1,true,"11");v.put("exempt","com.example.client");v.put("privacy",true);write(v);
         st=new SpoofState(false,"com.example.client");check(!st.started()&&!st.privacy(),"client exemption applies to location and privacy");
         tick();v=values(2,true,"11");v.put("app_hook",false);write(v);check(!st.started(),"client hook switch honored");
+        // scope mode as seen from inside a client process and from the processes that serve other apps
+        reset();v=values(1,true,"11");v.put("app_mode","scope");v.put("scope_apps","com.example.client");v.put("privacy",true);write(v);
+        st=new SpoofState(false,"com.example.client");check(st.started()&&st.privacy(),"listed client is spoofed");
+        st=new SpoofState(false,"com.example.other");check(!st.started()&&!st.privacy(),"unlisted client stays real");
+        st=new SpoofState(false,"com.android.phone");check(st.started()&&st.privacy()&&st.isExempt("com.example.other")&&!st.isExempt("com.example.client"),"phone process stays active and filters per caller");
+        st=new SpoofState(false,"com.android.bluetooth");check(st.started()&&st.privacy(),"bluetooth process stays active");
+        st=new SpoofState();check(st.started()&&st.perApp()&&st.isExempt(null)&&st.isExempt("com.android.location.fused"),"system side: unknown callers and the fused provider stay real");
+        tick();v=values(2,true,"11");v.put("app_mode","exempt");v.put("scope_apps","com.example.client");write(v);
+        check(!st.perApp()&&!st.isExempt("com.example.other")&&!st.isExempt(null),"switching back to exempt mode restores global spoofing");
         System.out.println("StateTest: "+count+" assertions passed");
     }
 }
