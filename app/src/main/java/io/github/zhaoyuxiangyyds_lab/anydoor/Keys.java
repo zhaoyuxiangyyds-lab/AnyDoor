@@ -24,7 +24,11 @@ public final class Keys {
     public static final String GNSS_BLOCK = "gnss_block";
     public static final String MOCK_DRIVER = "mock_driver";
     public static final String MOCK_NETWORK = "mock_network";
+    public static final String APP_MODE = "app_mode";  // MODE_EXEMPT (default) or MODE_SCOPE, see AppFilter
+    public static final String MODE_EXEMPT = "exempt"; // spoof every app except EXEMPT
+    public static final String MODE_SCOPE = "scope";   // spoof only the apps in SCOPE_APPS
     public static final String EXEMPT = "exempt";      // comma separated packages that keep real location
+    public static final String SCOPE_APPS = "scope_apps"; // comma separated packages that get the spoofed one
     public static final String APP_HOOK = "app_hook";  // per-app hooks in scoped apps
     public static final String DEBUG_LOG = "debug_log";
 

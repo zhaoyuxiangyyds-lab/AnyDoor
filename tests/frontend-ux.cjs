@@ -62,4 +62,18 @@ vm.runInContext(i18nJs, iCtx);
 check(iCtx.window.I18N.setLang('auto') === 'en' && iCtx.window.I18N.t('btnStart', '开始模拟') === 'Start Spoofing', 'i18n resolves English automatically on non-zh locales');
 check(iCtx.window.I18N.setLang('zh') === 'zh' && iCtx.window.I18N.t('btnStart', '开始模拟') === '开始模拟', 'i18n switches cleanly back to Chinese');
 
+// 5. Exempt / scope mode
+const aCtx = { T: (k, zh, ...a) => a.reduce((s, v, i) => s.replace('{' + i + '}', v), zh) };
+vm.createContext(aCtx);
+const appModeSrc = appJs.slice(appJs.indexOf('const splitPkgs ='), appJs.indexOf('/** Which apps are spoofed.')) + appJs.slice(appJs.indexOf('const scopeIsEmpty ='), appJs.indexOf('async function maybeAutoRestartApps('))
+  + appJs.slice(appJs.indexOf('function appModeDiagnosis('), appJs.indexOf('async function renderEnv('));
+vm.runInContext(appModeSrc + ';this.splitPkgs = splitPkgs; this.scopeIsEmpty = scopeIsEmpty;', aCtx);
+check([...aCtx.splitPkgs(' com.a.b，com.c.d;com.a.b\ncom.e.f、')].join() === 'com.a.b,com.c.d,com.e.f', 'package list tolerates pasted separators and duplicates');
+check(aCtx.scopeIsEmpty({ app_mode: 'scope', scope_apps: ' , ', exempt: 'com.a.b' }) && !aCtx.scopeIsEmpty({ app_mode: 'scope', scope_apps: 'com.a.b' }) && !aCtx.scopeIsEmpty({ exempt: '' }), 'only an empty scope list counts as empty');
+check(aCtx.appModeDiagnosis({ appMode: 'scope', appCount: 0 })[0] === 'warn' && aCtx.appModeDiagnosis({ appMode: 'scope', appCount: 2 }).join().includes('仅对填入的 2 个'), 'environment check explains scope mode');
+check(aCtx.appModeDiagnosis({ appMode: 'exempt', appCount: 0 })[1].includes('所有应用'), 'environment check explains global mode');
+check(/app_mode: 'exempt', exempt: '', scope_apps: ''/.test(appJs.slice(appJs.indexOf('function resetDefaults('))), 'reset clears mode and both lists');
+const usedKeys = [...appJs.slice(appJs.indexOf('function renderAppMode('), appJs.indexOf('async function openAppPicker(')).matchAll(/T\('(\w+)'/g)].map(m => m[1]).concat('envApps', 'envAppsAll', 'envAppsExempt', 'envAppsScope', 'envAppsScopeEmpty', 'toastScopeEmpty', 'pvScopeNote');
+check(usedKeys.length > 12 && usedKeys.every(k => iCtx.window.I18N.EN[k]), 'every new string has an English version');
+
 console.log('frontend-ux: ' + count + ' assertions passed');

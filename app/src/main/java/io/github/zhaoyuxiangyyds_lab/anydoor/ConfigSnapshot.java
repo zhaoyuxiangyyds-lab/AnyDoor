@@ -10,8 +10,11 @@ public final class ConfigSnapshot {
     public static final long LEASE_MS = 120000;
     public final Map<String, String> values;
     public final long revision;
+    /** parsed once per snapshot: the hooks ask on every delivery and every Location getter */
+    public final AppFilter filter;
     private ConfigSnapshot(Map<String, String> values, long revision) {
         this.values = Collections.unmodifiableMap(values); this.revision = revision;
+        this.filter = AppFilter.of(values.get(Keys.APP_MODE), values.get(Keys.EXEMPT), values.get(Keys.SCOPE_APPS));
     }
     public static ConfigSnapshot from(Map<String, ?> source) {
         if (source == null) return null;

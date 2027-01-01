@@ -20,7 +20,7 @@ assert hashlib.sha256(KXML.read_bytes()).hexdigest()=='f264dd9f79a1fde10ce5ecc53
 assert ANDROID.exists(), 'Set ANDROID_JAR or ANDROID_SDK_ROOT'
 CLASSES=OUT/'classes';CLASSES.mkdir(exist_ok=True)
 cp=os.pathsep.join(map(str,[JSON,KXML,ANDROID]))
-files=[SRC/n for n in ['Keys.java','GeoMath.java','Geocoder.java','ConfigSnapshot.java','ProviderController.java','RootShell.java','MirrorCommand.java','LegacyPrefsMigration.java','xposed/SpoofState.java']]
+files=[SRC/n for n in ['Keys.java','GeoMath.java','Geocoder.java','AppFilter.java','ConfigSnapshot.java','ProviderController.java','RootShell.java','MirrorCommand.java','LegacyPrefsMigration.java','xposed/SpoofState.java']]
 files+=list((ROOT/'tests/stubs').rglob('*.java'))
 files+=list((ROOT/'tests/io').rglob('*.java'))
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-cp',cp,'-d',str(CLASSES)]+list(map(str,files)),check=True)
@@ -38,6 +38,17 @@ loc_src=[SRC/'RealLocationRequest.java']+list((ROOT/'tests/location').rglob('*.j
 subprocess.run(['javac','--release','8','-encoding','UTF-8','-cp',str(ANDROID),'-d',str(LOC)]+list(map(str,loc_src)),check=True)
 loc_runtime=os.pathsep.join(map(str,[LOC,ANDROID]))
 subprocess.run(['java','-cp',loc_runtime,'io.github.zhaoyuxiangyyds_lab.anydoor.LocationRequestTest'],check=True)
+# The production hooks run against a fake framework (tests/hooks). They are compiled against the real
+# android.jar / Xposed API; the stubs only take their place at runtime, one JVM per framework generation.
+HOOK=OUT/'hook-classes';HOOK_STUBS=OUT/'hook-stubs';HOOK.mkdir(exist_ok=True);HOOK_STUBS.mkdir(exist_ok=True)
+XAPI=ROOT/'libs/api-82.jar'
+hook_src=[SRC/n for n in ['Keys.java','AppFilter.java','BuildInfo.java','GeoMath.java','ConfigSnapshot.java']]+list((SRC/'xposed').glob('*.java'))
+hook_src.append(ROOT/'tests/hooks/io/github/zhaoyuxiangyyds_lab/anydoor/Config.java')
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-cp',os.pathsep.join(map(str,[ANDROID,XAPI])),'-d',str(HOOK)]+list(map(str,hook_src)),check=True)
+subprocess.run(['javac','--release','8','-encoding','UTF-8','-cp',os.pathsep.join(map(str,[HOOK,JSON,XAPI,ANDROID])),'-d',str(HOOK_STUBS)]+list(map(str,(ROOT/'tests/hooks').rglob('*.java'))),check=True)
+hook_runtime=os.pathsep.join(map(str,[HOOK_STUBS,HOOK,JSON,XAPI,ANDROID]))
+for generation in ['modern','legacy']:
+    subprocess.run(['java','-cp',hook_runtime,'io.github.zhaoyuxiangyyds_lab.anydoor.xposed.ScopeHookTest',generation],check=True)
 node=os.environ.get('TEST_NODE') or shutil.which('node') or 'node'
 subprocess.run([node,str(ROOT/'tests/diagnostics.cjs')],check=True)
 bridge=ROOT/'tests/location-bridge.cjs'

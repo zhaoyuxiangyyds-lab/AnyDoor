@@ -27,8 +27,14 @@ final class SpoofState {
     SpoofState(boolean systemProcess) { this(systemProcess, null); }
     SpoofState(boolean systemProcess, String clientPackage) { this.systemProcess = systemProcess; this.clientPackage = clientPackage; }
     private boolean clientAllowed() {
-        return systemProcess || clientPackage == null || (!isExempt(clientPackage)
-                && ("com.android.phone".equals(clientPackage) || "com.android.bluetooth".equals(clientPackage) || rawBool(Keys.APP_HOOK, true)));
+        if (systemProcess || clientPackage == null) return true;
+        if ("com.android.phone".equals(clientPackage) || "com.android.bluetooth".equals(clientPackage)) {
+            // These processes answer requests of other apps and check each caller themselves. A scope
+            // list names the client apps, so not being listed must not switch the whole process off.
+            ConfigSnapshot s = snapshot;
+            return (s != null && s.filter.scopeMode) || !isExempt(clientPackage);
+        }
+        return !isExempt(clientPackage) && rawBool(Keys.APP_HOOK, true);
     }
 
     /**
@@ -187,23 +193,22 @@ final class SpoofState {
         return null;
     }
 
+    /**
+     * Whether this app keeps its real location: listed in exempt mode, or not listed in scope mode.
+     * An unknown caller (null) is spoofed in exempt mode and left alone in scope mode.
+     */
     boolean isExempt(String pkg) {
-        if (pkg == null) return false;
-        if (ALWAYS_EXEMPT.contains(pkg)) return true;
+        if (pkg != null && ALWAYS_EXEMPT.contains(pkg)) return true;
         refresh();
-        String ex = rawStr(Keys.EXEMPT, "");
-        if (ex == null || ex.isEmpty()) return false;
-        for (String s : ex.split(",")) {
-            if (pkg.equals(s.trim())) return true;
-        }
-        return false;
+        ConfigSnapshot s = snapshot;
+        return s != null && s.filter.keepsReal(pkg);
     }
 
-    /** Whether the user configured any exempt app (the built-in always-exempt entries do not count). */
-    boolean hasExempt() {
+    /** Whether some app must keep its real location (the built-in always-exempt entries do not count). */
+    boolean perApp() {
         refresh();
-        String ex = rawStr(Keys.EXEMPT, "");
-        return ex != null && !ex.trim().isEmpty();
+        ConfigSnapshot s = snapshot;
+        return s != null && s.filter.perApp();
     }
 
     /** Current spoofed fix (after jitter). */

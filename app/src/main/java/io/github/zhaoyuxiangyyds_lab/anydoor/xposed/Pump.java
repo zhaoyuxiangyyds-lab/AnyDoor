@@ -21,7 +21,8 @@ import de.robv.android.xposed.XposedHelpers;
 /**
  * system_server-side fallback driver ("系统直推"). The normal driver registers test providers and
  * pushes fixes through them, which replaces the real gps/network providers for the whole device.
- * That is not possible while exempt apps must keep their real location, and it fails on ROMs that
+ * That is not possible while some apps must keep their real location (exempt apps, or every app
+ * outside the list in scope mode – both answered by SpoofState.isExempt), and it fails on ROMs that
  * refuse OP_MOCK_LOCATION. In those cases the app kicks this pump once per interval (through the
  * {@code anydoor.pump} last-location probe) and we hand a fresh spoofed fix directly to every
  * location registration of a non-exempt app, exactly where a provider report would be delivered:

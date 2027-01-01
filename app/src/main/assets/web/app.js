@@ -420,7 +420,8 @@ async function toggleSpoof() {
   updateSheet(); updatePill(); scheduleStatusPoll();
   vib(S.running ? 18 : 10);
   if (S.running) {
-    toast(T('toastStarted', '已开始模拟 · 可在环境检查确认同步'));
+    const c = await getConfig();
+    toast(scopeIsEmpty(c) ? T('toastScopeEmpty', '作用域列表为空，虚拟定位不会对任何应用生效 · 请到设置里添加') : T('toastStarted', '已开始模拟 · 可在环境检查确认同步'));
     addHistory({ name: S.name || T('toastMapPick', '地图选点'), addr: S.addr, lat: S.target.lat, lng: S.target.lng });
     maybeAutoRestartApps();
   } else {
@@ -428,6 +429,7 @@ async function toggleSpoof() {
   }
   setTimeout(refreshStatus, 400);
 }
+const scopeIsEmpty = (c) => c.app_mode === 'scope' && !splitPkgs(c.scope_apps).length;
 async function maybeAutoRestartApps() {
   if (typeof N.forceStopAppsAsync !== 'function') return;
   const on = (await getApp('auto_restart', 'false')) === 'true';
@@ -722,19 +724,7 @@ async function renderSettings() {
   c2.appendChild(switchRow(T('lblMockNet', '同时模拟网络定位'), 'mock_network', cfg.mock_network !== false, T('descMockNet', '连同 network provider 一起改写')));
   b.appendChild(c2);
 
-  b.appendChild(sectionTitle(T('secExempt', '豁免应用（保留真实定位）')));
-  const c3 = el('div', 'card');
-  const row = el('div', 'row col');
-  row.innerHTML = '<div class="rl"><input type="text" class="wide" id="exempt" placeholder="' + esc(T('phExempt', '包名，逗号分隔，如 com.autonavi.minimap')) + '"><div class="toolbar"><button class="chip" id="exemptPick">' + esc(T('btnPickApps', '从已安装应用选择')) + '</button><button class="chip" id="exemptClear">' + esc(T('btnClearList', '清空豁免')) + '</button></div><div class="desc">' + esc(T('descExempt', '豁免应用照常收到真实定位。设置后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。')) + '</div></div>';
-  c3.appendChild(row);
-  const tip = el('div', 'card warn-card');
-  tip.innerHTML = T('exemptWarnHtml', '<b>高德 / 微信 / 得力e+ / 分身多开类应用：不用加进作用域，也不要设为豁免。</b><ul class="tight"><li>改定位、屏蔽 WiFi/基站都在系统框架侧完成，只需勾「系统框架」「电话」「蓝牙」。</li><li>把这类应用加进作用域，可能触发它们的自我保护而<b>闪退</b>。</li><li>设成豁免＝它继续用真实定位，那就改不了它。</li></ul>');
-  b.appendChild(tip);
-  b.appendChild(c3);
-  $('#exempt').value = cfg.exempt || '';
-  $('#exempt').onchange = () => { saveConfig({ exempt: $('#exempt').value.trim() }); toast(T('saved', '豁免设置已保存')); };
-  $('#exemptPick').onclick = () => openAppPicker($('#exempt').value, (val) => { $('#exempt').value = val; saveConfig({ exempt: val }); });
-  $('#exemptClear').onclick = () => { $('#exempt').value = ''; saveConfig({ exempt: '' }); toast(T('saved', '已清空豁免应用')); };
+  renderAppMode(b);
 
   b.appendChild(sectionTitle(T('secGeo', '坐标与地址')));
   const c4 = el('div', 'card');
@@ -766,11 +756,50 @@ async function renderSettings() {
   c6.appendChild(tb);
   b.appendChild(c6);
 }
+// Full-width punctuation, spaces and line breaks also separate names; same rule as AppFilter.parse.
+const splitPkgs = (v) => [...new Set(String(v || '').split(/[\s,;，；、]+/).filter(Boolean))];
+/** Which apps are spoofed. Exempt mode and scope mode keep separate lists, so switching never inverts one. */
+function renderAppMode(b) {
+  b.appendChild(sectionTitle(T('secApps', '生效应用')));
+  const tip = el('div', 'card warn-card');
+  tip.innerHTML = T('appsWarnHtml', '<b>这里只决定虚拟定位对哪些应用生效，与 LSPosed 的「模块作用域」是两回事。</b><ul class="tight"><li>LSPosed 里只需勾「系统框架」「电话」「蓝牙」；改定位、屏蔽 WiFi/基站都在系统侧完成。</li><li>高德 / 微信 / 得力e+ / 分身多开类应用不要勾进 LSPosed 模块作用域，可能触发它们的自我保护而<b>闪退</b>。</li><li>想改哪个应用的定位，就不要把它设为豁免；用作用域模式时则要把它填进列表。</li></ul>');
+  b.appendChild(tip);
+  const card = el('div', 'card'), body = el('div', 'row col');
+  const draw = () => {
+    const scope = cfg.app_mode === 'scope', key = scope ? 'scope_apps' : 'exempt';
+    body.innerHTML = '<div class="rl"><div style="margin-bottom:8px">' + esc(scope ? T('lblScopeApps', '仅对这些应用生效') : T('lblExemptApps', '豁免应用（保留真实定位）')) + '</div>'
+      + '<input type="text" class="wide" id="appList" placeholder="' + esc(T('phApps', '包名，逗号分隔，如 com.autonavi.minimap')) + '">'
+      + '<div class="toolbar"><button class="chip" id="appListPick">' + esc(T('btnPickApps', '从已安装应用选择')) + '</button><button class="chip" id="appListClear">' + esc(T('btnClearList', '清空')) + '</button></div>'
+      + '<div class="desc" id="appListEmpty" style="color:var(--bad)">' + esc(T('scopeEmpty', '列表为空：虚拟定位目前不会对任何应用生效。')) + '</div>'
+      + '<div class="desc">' + esc(scope
+        ? T('descScope', '只有填入的应用收到模拟定位（WiFi / 基站屏蔽、隐私加固同样只对它们生效），其他应用一律保留真实定位，由系统框架直推下发。通过 Google Play 服务取位的应用，需要把 com.google.android.gms 也填进来（所有经它定位的应用会一起生效）。')
+        : T('descExempt', '虚拟定位对所有应用生效，填入的应用除外。填入后不再注册测试定位源，其他应用改由系统框架直推模拟定位（环境检查里显示「系统直推模式」）。不需要豁免时请留空，测试定位源模式更稳。')) + '</div></div>';
+    const inp = body.querySelector('#appList');
+    const show = () => {
+      inp.value = splitPkgs(cfg[key]).join(', ');
+      body.querySelector('#appListEmpty').classList.toggle('hidden', !scope || !!inp.value);
+    };
+    const save = (v) => {
+      const pkgs = splitPkgs(v), bad = pkgs.filter(p => !/^\w+(\.\w+)+$/.test(p));
+      saveConfig({ [key]: pkgs.join(', ') });
+      show();
+      toast(bad.length ? T('badPkgs', '已保存，但这些不像包名：{0}', bad.join(', ')) : T('saved', '已保存'));
+    };
+    inp.onchange = () => save(inp.value);
+    body.querySelector('#appListPick').onclick = () => openAppPicker(inp.value, save);
+    body.querySelector('#appListClear').onclick = () => save('');
+    show();
+  };
+  card.appendChild(segRow(T('lblAppMode', '生效模式'), ['exempt', 'scope'], [T('modeExempt', '豁免模式'), T('modeScope', '作用域模式')], cfg.app_mode === 'scope' ? 'scope' : 'exempt', (v) => { saveConfig({ app_mode: v }); draw(); }));
+  card.appendChild(body);
+  b.appendChild(card);
+  draw();
+}
 async function openAppPicker(initialCsv, onSave) {
   if (typeof N.listAppsAsync !== 'function') { toast('当前环境不支持读取应用列表'); return; }
   const m = openModal('<h3>' + esc(T('btnPickApps', '选择应用')) + '</h3><input id="apQ" placeholder="' + esc(T('searchPh', '搜索应用名或包名')) + '" autocomplete="off"><div class="picker-list" id="apList"><div class="muted small">Loading…</div></div><div class="actions"><button id="apCancel">' + esc(T('cancel', '取消')) + '</button><button class="primary" id="apOk">' + esc(T('save', '保存')) + '</button></div>');
   m.querySelector('#apCancel').onclick = closeModal;
-  const selected = new Set((initialCsv || '').split(',').map(s => s.trim()).filter(Boolean));
+  const selected = new Set(splitPkgs(initialCsv));
   const r = await call('listAppsAsync');
   const box = m.querySelector('#apList');
   if (!r || !r.ok || !r.items) { box.innerHTML = '<div class="muted small">' + esc(r && r.error || 'Error') + '</div>'; return; }
@@ -791,9 +820,9 @@ async function openAppPicker(initialCsv, onSave) {
   m.querySelector('#apQ').oninput = (e) => draw(e.target.value);
   m.querySelector('#apOk').onclick = () => {
     const val = [...selected].join(', ');
-    onSave(val);
     closeModal();
     toast(T('saved', '已保存'));
+    onSave(val);
   };
 }
 function sectionTitle(t) { return el('div', 'section-title', esc(t)); }
@@ -1138,6 +1167,7 @@ async function renderPrivacy() {
   const on = !!cfg.privacy;
   const c0 = el('div', 'card');
   c0.innerHTML = '<label class="big-switch switch"><div><div class="bt">' + esc(T('pvMasterTitle', '一键隐私加固')) + '</div><div class="desc">' + esc(T('pvMasterDesc', '对所有普通 App：屏蔽 WiFi / 基站 / GNSS / 蓝牙环境，伪造 IMEI、IMSI、ICCID、Android ID、序列号等设备标识，屏蔽气压计。不依赖是否正在模拟位置。')) + '</div></div><input type="checkbox" id="pvMaster"' + (on ? ' checked' : '') + '><i></i></label>';
+  if (cfg.app_mode === 'scope') c0.appendChild(el('div', 'desc muted small', esc(T('pvScopeNote', '当前为作用域模式：以下各项只对「设置 → 生效应用」里填入的应用生效；蓝牙扫描屏蔽无法区分应用，仍对全机生效。'))));
   b.appendChild(c0);
   $('#pvMaster').onchange = (e) => { N.privacyPreset(e.target.checked); vib(); toast(e.target.checked ? T('saved', '隐私加固已开启') : T('saved', '隐私加固已关闭')); setTimeout(renderPrivacy, 150); };
 
@@ -1148,8 +1178,8 @@ async function renderPrivacy() {
   envRow.querySelector('input').onchange = (e) => saveConfig({ wifi_block: e.target.checked, cell_block: e.target.checked, gnss_block: e.target.checked });
   c1.appendChild(envRow);
   c1.appendChild(switchRow(T('pvIdTitle', '伪造设备标识'), 'id_spoof', cfg.id_spoof !== false, T('pvIdDesc', 'IMEI / MEID / IMSI / ICCID / Android ID / 序列号 / 本机号码；Android 10+ 普通 App 本就读不到 IMEI，此处主要覆盖 Android ID 与旧系统')));
-  c1.appendChild(switchRow(T('pvBtTitle', '屏蔽蓝牙扫描'), 'bt_block', cfg.bt_block !== false, T('pvBtDesc', '任何 App（包括系统设置）都扫不到蓝牙设备与 Beacon；需把「蓝牙」加入作用域')));
-  c1.appendChild(switchRow(T('pvSensorTitle', '屏蔽气压计'), 'sensor_block', cfg.sensor_block !== false, T('pvSensorDesc', '防止用气压反推楼层 / 海拔；仅对加入作用域的 App 生效')));
+  c1.appendChild(switchRow(T('pvBtTitle', '屏蔽蓝牙扫描'), 'bt_block', cfg.bt_block !== false, T('pvBtDesc', '任何 App（包括系统设置）都扫不到蓝牙设备与 Beacon；需在 LSPosed 模块作用域里勾选「蓝牙」')));
+  c1.appendChild(switchRow(T('pvSensorTitle', '屏蔽气压计'), 'sensor_block', cfg.sensor_block !== false, T('pvSensorDesc', '防止用气压反推楼层 / 海拔；仅对加入 LSPosed 模块作用域的 App 生效')));
   b.appendChild(c1);
 
   b.appendChild(sectionTitle(T('secPvId', '虚拟设备身份')));
@@ -1161,7 +1191,7 @@ async function renderPrivacy() {
   tb.append(chip(T('btnRegenId', '重新生成身份'), () => confirmModal(T('btnRegenId', '重新生成'), '将生成一套新的随机标识。部分 App（银行、支付、游戏）可能因此判定为新设备并要求重新登录。', async () => { try { await N.regenIdentity(); } catch (e) {} toast(T('saved', '已生成新身份')); renderPrivacy(); }, T('ok', '生成'), true)),
     chip(T('btnCopy', '复制'), () => { N.copy(Object.keys(ID_LABELS).map(k => ID_LABELS[k] + ': ' + (ids[k] || '')).join('\n')); toast(T('copied', '已复制')); }));
   c2.appendChild(tb);
-  const note = el('div', 'desc muted small'); note.style.marginTop = '8px'; note.textContent = T('pvIdNote', '标识固定不变，App 会把它当作同一台「别的手机」。系统 App（设置 / SystemUI）、豁免应用看到的仍是真实值。');
+  const note = el('div', 'desc muted small'); note.style.marginTop = '8px'; note.textContent = T('pvIdNote', '标识固定不变，App 会把它当作同一台「别的手机」。系统 App（设置 / SystemUI）、不在生效范围内的应用看到的仍是真实值。');
   c2.appendChild(note);
   b.appendChild(c2);
 
@@ -1172,8 +1202,8 @@ async function renderPrivacy() {
     '<li><b>公网 IP</b> 由网络决定，IP 归属地不会跟着模拟位置走（手机流量通常只精确到省）。</li>' +
     '<li><b>GrapheneOS</b> 不能 Root、不能装 Xposed，本模块无法在其上运行；它自带的按 App 权限 / 网络 / 传感器开关已经覆盖了大部分需求。</li>' +
     '<li><b>机型信息</b>（Build.MODEL 等）、厂商广告 ID（OAID）、账号登录态未伪造 —— 改机型容易让 App 崩溃或封号。</li>' +
-    '<li>计步 / 气压 / 客户端侧标识伪造只对<b>加入作用域</b>的 App 生效（强化模式）。</li>' +
-    '</ul><div class="muted small" style="margin-top:8px">新增的 hook 在更新本版本后需要<b>重启一次手机</b>；作用域里请勾上「蓝牙 (com.android.bluetooth)」。</div>';
+    '<li>计步 / 气压 / 客户端侧标识伪造只对<b>加入 LSPosed 模块作用域</b>的 App 生效（强化模式）。</li>' +
+    '</ul><div class="muted small" style="margin-top:8px">新增的 hook 在更新本版本后需要<b>重启一次手机</b>；LSPosed 模块作用域里请勾上「蓝牙 (com.android.bluetooth)」。</div>';
   b.appendChild(c3);
 }
 
@@ -1188,6 +1218,12 @@ function configDiagnosis(e) {
   if (!!e.started !== !!e.sysStarted) return ['bad', e.started ? (en ? 'Start state not synced yet, or heartbeat lease expired' : '启动状态尚未同步，或服务心跳已过期') : (en ? 'Stopped, but system still reads started=true' : '已停止，但系统仍读到开启状态')];
   if (!e.configRevision || e.sysRevision < (e.probeRevisionStart || e.configRevision) || e.sysRevision > e.configRevision) return ['warn', en ? 'Config is syncing, refresh shortly' : '配置正在同步，请稍后刷新；持续不同步请导出诊断'];
   return ['ok', en ? ('System confirmed config (' + (e.sysChannel || 'unknown') + '), ' + (e.started ? 'spoofing synced' : 'currently idle')) : ('系统已确认当前配置（' + (e.sysChannel || 'unknown') + '），' + (e.started ? '模拟开关已同步' : '当前已停止'))];
+}
+function appModeDiagnosis(e) {
+  const n = e.appCount || 0;
+  if (e.appMode === 'scope') return n ? ['ok', T('envAppsScope', '作用域模式：仅对填入的 {0} 个应用生效', n)]
+    : ['warn', T('envAppsScopeEmpty', '作用域模式，但列表为空：虚拟定位不会对任何应用生效，请到设置里添加')];
+  return ['ok', n ? T('envAppsExempt', '豁免模式：除 {0} 个豁免应用外全部生效', n) : T('envAppsAll', '豁免模式：对所有应用生效')];
 }
 async function renderEnv() {
   const box = $('#envList'), hero = $('#envHero');
@@ -1218,6 +1254,7 @@ async function renderEnv() {
     rows.push([T('envDeliveries', '最近定位下发'), e.deliveries > 0 ? 'ok' : 'warn', e.deliveries > 0 ? T('envDeliveriesOk', '本次系统启动已改写 {0} 次；最近 {1}', e.deliveries, new Date(e.lastDelivery).toLocaleTimeString()) : T('envDeliveriesWarn', '尚未观察到下发，请开始模拟并在目标应用请求定位')]);
   }
   const svc = e.service || {};
+  if (e.appMode) rows.push([T('envApps', '生效应用'), ...appModeDiagnosis(e)]);
   if (e.started) {
     if (svc.running && svc.pumpActive) {
       const ok = /^(12\+|legacy)$/.test(e.sysPump || svc.pumpStatus || '');
@@ -1325,7 +1362,7 @@ function importAll() {
     try { const d = JSON.parse(v); if (d.config) saveConfig(d.config); if (d.favorites) { S.favs = d.favorites; setJSON('favorites', S.favs); } if (d.routes) { S.routes = d.routes; setJSON('routes', S.routes); } if (d.amap_key != null) setApp('amap_key', d.amap_key); if (d.input_crs) { S.crs = d.input_crs; setApp('input_crs', d.input_crs); } if (d.theme) { setApp('theme', d.theme); applyTheme(d.theme); } toast('导入成功'); renderSettings(); } catch (e) { toast('JSON 解析失败'); }
   });
 }
-function resetDefaults() { confirmModal('恢复默认', '将清空所有模拟参数并恢复默认值，收藏与历史保留。', () => { saveConfig({ jitter: 3, alt: 50, acc: 8, interval: 1000, wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, exempt: '' }); renderSettings(); toast('已恢复默认'); }, '恢复', true); }
+function resetDefaults() { confirmModal('恢复默认', '将清空所有模拟参数并恢复默认值，收藏与历史保留。', () => { saveConfig({ jitter: 3, alt: 50, acc: 8, interval: 1000, wifi_block: true, cell_block: true, gnss_block: true, mock_driver: true, mock_network: true, app_mode: 'exempt', exempt: '', scope_apps: '' }); renderSettings(); toast('已恢复默认'); }, '恢复', true); }
 
 /* ==== favorites import/export ==== */
 function favExport() { N.copy(JSON.stringify(S.favs)); toast('收藏已复制'); }
